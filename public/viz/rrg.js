@@ -215,6 +215,16 @@ export class RrgMode {
     ctx.restore();
   }
 
+  // 疊加層（我的持股）：持股所屬的產業圈位置與象限
+  overlayHint = '洋紅圈＝持股所屬的產業（圈的位置＝產業目前的輪動象限）';
+  overlayAnchor(i, V) {
+    const d = this.inds?.length ? this.home?.[i] : null;
+    if (!d) return null;
+    const L = this.layout(V), Q = QUAD[d.q];
+    return { x: L.X(d.rsRatio), y: L.Y(d.rsMomentum), r: d.r, key: d.name, note: `${shortInd(d.name)} · ${Q.name}象限` };
+  }
+  missReason(i) { return this.inds?.length ? '產業不在輪動圖裡' : '歷史資料準備中'; }
+
   // 滑鼠在產業圓圈上：回傳提示（引擎會優先顯示這個，不顯示個股）。m 是 null 代表滑鼠不在畫面上或正在過場
   pickExtra(m, V) {
     this.hoverName = null;
