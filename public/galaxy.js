@@ -724,6 +724,8 @@ export class Galaxy {
     const placed = [];
     const bottom = V.zoom >= 1.05 ? (this.narrow ? 62 : 30) : 9; // 放大時名稱很多，底部留給圖例和縮放按鈕
     const free = (x, y, w, h = 14) => { if (x < ox + 2 || x + w > ox + this.w - 2 || y < oy + 9 || y > oy + this.h - bottom || placed.some((b) => x < b[0] + b[2] && x + w > b[0] && Math.abs(y - b[1]) < Math.max(h, b[3]))) return false; placed.push([x, y, w, h]); return true; };
+    // 模式自己固定的文字（例如輪動圖的軸名稱）先佔位，名稱標籤會避開
+    if (mode.reserveLabels && !this.trans) mode.reserveLabels(ctx, V, (x, y, w, h) => placed.push([x, y, w, h]));
     if (!this.trans) {
       ctx.font = '10px "PingFang TC", sans-serif'; ctx.textAlign = 'left'; ctx.lineWidth = 1;
       // 放大後：可標的檔數跟著倍率增加，從成交值大的開始，只標看得到的（放不下的照樣略過）

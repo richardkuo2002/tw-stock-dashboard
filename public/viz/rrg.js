@@ -14,6 +14,7 @@ const QUAD = {
 };
 const quadOf = (x, y) => (x >= 100 ? (y >= 100 ? 'leading' : 'weakening') : (y >= 100 ? 'improving' : 'lagging'));
 const MONO = '"JetBrains Mono", "SF Mono", Menlo, monospace';
+const AXIS_FONT = '10.5px "PingFang TC", sans-serif';
 const STOCK_TRAILS = 12; // 下鑽時只有成交值前幾大的成分股畫軌跡（放大後跟著變多），其他只留圓點，不然一百多條線糊成一團
 const TRAILS = 12; // 成交值前幾大產業畫完整軌跡，其餘只畫最後幾天的淡線（滑鼠移上去才畫完整）
 
@@ -153,10 +154,9 @@ export class RrgMode {
     ctx.beginPath(); ctx.moveTo(cx, L.y0); ctx.lineTo(cx, L.y1); ctx.moveTo(L.x0, cy); ctx.lineTo(L.x1, cy); ctx.stroke();
     ctx.fillStyle = '#9ff3ff'; ctx.textAlign = 'center'; ctx.fillText('100', cx, L.y1 + 13);
     ctx.textAlign = 'right'; ctx.fillText('100', L.x0 - 5, cy + 3);
-    // 軸名稱：沿著 100 的十字線標，底部留給圖例
-    ctx.font = '10.5px "PingFang TC", sans-serif'; ctx.fillStyle = '#8aa0bb';
-    ctx.textAlign = 'right'; ctx.fillText('RS-Ratio 相對大盤強度 →', L.x1 - 4, cy + 14);
-    ctx.textAlign = 'left'; ctx.fillText('↑ RS-Momentum 動能', cx + 6, L.y0 + 58);
+    // 軸名稱：沿著 100 的十字線標，底部留給圖例（位置在 axisLabels，個股／產業名稱會避開）
+    ctx.font = AXIS_FONT; ctx.fillStyle = '#8aa0bb'; ctx.textAlign = 'left';
+    for (const b of this.axisLabels(ctx, V)) ctx.fillText(b.text, b.x, b.base);
     // 象限名稱（角落）
     const big = L.narrow ? 15 : 20;
     for (const [q, x, y, al] of [['improving', L.x0 + 10, L.y0 + 6, 'left'], ['leading', L.x1 - 10, L.y0 + 6, 'right'],
@@ -197,6 +197,23 @@ export class RrgMode {
     }
     if (fi) this.drawStockTrails(ctx, L, fi, V);
     ctx.restore();
+  }
+
+  // 兩條軸名稱的位置（左緣 x、基線 base、寬 w）；back() 照這個畫，reserveLabels() 拿來佔位
+  axisLabels(ctx, V) {
+    const L = this.layout(V), cx = L.X(100), cy = L.Y(100);
+    ctx.save(); ctx.font = AXIS_FONT;
+    const out = [['RS-Ratio 相對大盤強度 →', null, cy + 14], ['↑ RS-Momentum 動能', cx + 6, L.y0 + 58]].map(([text, x, base]) => {
+      const w = ctx.measureText(text).width;
+      return { text, x: x ?? L.x1 - 4 - w, base, w };
+    });
+    ctx.restore();
+    return out;
+  }
+  // 引擎畫名稱之前先呼叫：把軸名稱的範圍交給 place(x, 中心 y, 寬, 高)，名稱標籤就不會壓在上面
+  reserveLabels(ctx, V, place) {
+    if (!this.inds?.length) return;
+    for (const b of this.axisLabels(ctx, V)) place(b.x - 3, b.base - 4, b.w + 6, 14);
   }
 
   // 下鑽：成交值前幾大的成分股畫最近 10 天的軌跡（由淡到亮＝舊到新），滑鼠所指的那檔一定畫、加粗
