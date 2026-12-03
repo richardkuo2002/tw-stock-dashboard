@@ -18,7 +18,7 @@ export class Galaxy {
       if (this.drag) {
         const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 3) this.drag.moved = true;
-        this.yaw = this.drag.yaw + dx * 0.008; this.pitch = Math.max(-1.2, Math.min(1.2, this.drag.pitch + dy * 0.006));
+        this.yaw = this.drag.yaw + dx * 0.008; this.pitch = Math.max(-1.2, Math.min(1.2, this.drag.pitch - dy * 0.006));
       }
       this.mouse = { x: e.offsetX, y: e.offsetY };
     });
