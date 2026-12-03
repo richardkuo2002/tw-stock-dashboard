@@ -2,9 +2,6 @@
 // 每種主視覺放在 viz/ 底下，只負責「每顆粒子在畫面上的位置」和自己的背景／標籤。
 import { pctColor, rgba, signed, rng, hash, clamp, lerp, easeInOut, TAU } from './viz/util.js';
 import { SphereMode } from './viz/sphere.js';
-import { TorusMode } from './viz/torus.js';
-import { BlackHoleMode } from './viz/blackhole.js';
-import { RibbonMode } from './viz/ribbons.js';
 import { PulseWallMode } from './viz/pulsewall.js';
 
 const STRIDE = 5; // 每顆粒子輸出：x, y, depth(0 遠～1 近), scale, alpha
@@ -15,7 +12,7 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 export class Galaxy {
   constructor(canvas, tip, onPick) {
     this.cv = canvas; this.tip = tip; this.onPick = onPick;
-    this.modes = [new SphereMode(), new TorusMode(), new BlackHoleMode(), new RibbonMode(), new PulseWallMode()];
+    this.modes = [new SphereMode(), new PulseWallMode()];
     const q = new URLSearchParams(location.search);
     const want = q.get('viz') ?? store.get('galaxy.mode');
     this.mi = Math.max(0, this.modes.findIndex((m) => m.id === want));
