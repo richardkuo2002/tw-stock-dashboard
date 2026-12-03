@@ -3,6 +3,7 @@
 import { pctColor, rgba, signed, rng, hash, clamp, lerp, easeInOut, TAU } from './viz/util.js';
 import { SphereMode } from './viz/sphere.js';
 import { PulseWallMode } from './viz/pulsewall.js';
+import { RrgMode } from './viz/rrg.js';
 
 const STRIDE = 5; // 每顆粒子輸出：x, y, depth(0 遠～1 近), scale, alpha
 const TRANS_MS = 2000, STAGGER = 0.38;
@@ -12,7 +13,7 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 export class Galaxy {
   constructor(canvas, tip, onPick) {
     this.cv = canvas; this.tip = tip; this.onPick = onPick;
-    this.modes = [new SphereMode(), new PulseWallMode()];
+    this.modes = [new SphereMode(), new PulseWallMode(), new RrgMode()];
     const q = new URLSearchParams(location.search);
     const want = q.get('viz') ?? store.get('galaxy.mode');
     this.mi = Math.max(0, this.modes.findIndex((m) => m.id === want));
@@ -280,6 +281,16 @@ export class Galaxy {
     if (from && fade < 1) from.front(ctx, V, 1 - fade, sec, free);
     mode.front(ctx, V, this.trans ? fade : 1, sec, free);
 
+    // 模式自己的提示（例如產業圓圈）：mode.pickExtra(滑鼠或 null, V) 回傳 { x, y, r, html }，有的話優先於個股提示
+    const ex = mode.pickExtra ? mode.pickExtra(m && !this.drag && !this.trans ? m : null, V) : null;
+    if (ex) {
+      near = null;
+      const tip = this.tip; tip.style.display = 'block';
+      tip.style.left = Math.max(4, Math.min(ex.x + (ex.r ?? 0) + 12, this.w - 260)) + 'px';
+      tip.style.top = (ex.y > this.h - 90 ? ex.y - 74 : ex.y + (ex.r ?? 0) + 10) + 'px';
+      tip.innerHTML = ex.html;
+    }
+
     // 滑鼠提示
     this.hover = near !== null ? this.pts[near] : null;
     if (near !== null && !this.drag) {
@@ -292,6 +303,6 @@ export class Galaxy {
       tip.style.top = (y > this.h - 70 ? y - 54 : y + 20) + 'px';
       const extra = mode.describe ? mode.describe(p, near) : '';
       tip.innerHTML = `<b>${p.id} ${p.name}</b>　<span style="color:rgb(${p.rgb})">${signed(p.pct, 2)}</span><br><span class="dim">${p.ind} · 收 ${p.close} · ${(p.value / 1e8).toFixed(1)} 億${extra ? ' · ' + extra : ''}</span>`;
-    } else if (near === null) this.tip.style.display = 'none';
+    } else if (near === null && !ex) this.tip.style.display = 'none';
   }
 }
