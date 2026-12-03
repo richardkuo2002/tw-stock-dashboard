@@ -13,7 +13,8 @@ if (existsSync(envFile)) {
   }
 }
 
-const { buildSnapshot } = await import('./lib/snapshot.mjs');
+const { buildSnapshot, buildSignals } = await import('./lib/snapshot.mjs');
+const { loadWatchlist, saveWatchlist, WatchlistError, WATCHLIST_MAX } = await import('./lib/watchlist.mjs');
 const { stockHistory } = await import('./lib/sources.mjs');
 const { signalsFor } = await import('./lib/snapshot.mjs');
 const { loadAllHoldings, computePortfolio, PortfolioError } = await import('./lib/portfolio.mjs');
@@ -31,10 +32,16 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 let snap = null;
 let snapAt = 0;
 let building = null;
+// 自選股存檔後加一，正在建的快照如果用的是舊清單，建好後再補算一次訊號
+let watchVer = 0;
 async function getSnapshot() {
   if (snap && Date.now() - snapAt < 5 * 60_000) return snap;
-  building ??= buildSnapshot(config.watchlist)
-    .then((s) => { snap = s; snapAt = Date.now(); return s; })
+  const ver = watchVer;
+  building ??= loadWatchlist().then(buildSnapshot)
+    .then(async (s) => {
+      if (ver !== watchVer) s.signals = await buildSignals(await loadWatchlist(), nameMap(s));
+      snap = s; snapAt = Date.now(); return s;
+    })
     .finally(() => { building = null; });
   return snap && !building ? snap : building;
 }
@@ -91,11 +98,44 @@ async function brokerSyncApi(req, res, id) {
   return send(res, 202, { ok: true, syncing: true, cooldownSec: src.trigger.cooldownSec, waitSec: src.trigger.waitSec });
 }
 
+const nameMap = (s) => Object.fromEntries((s?.stocks ?? []).map((x) => [x[0], x[1]]));
+
+// 自選股：GET /api/watchlist 讀清單；POST /api/watchlist {"ids":[...]} 整份存檔，回傳新的清單與重新算好的訊號。
+// 防護比照 /api/broker-sources/<id>/sync：只開放本機 Host、寫入只接受 POST、Origin 有帶時必須是本機、要帶 X-TW-Deck: 1。
+async function watchlistApi(req, res) {
+  if (!isLocalHost(req)) return send(res, 403, { error: '只開放本機（localhost）' });
+  if (req.method === 'GET') return send(res, 200, { ids: await loadWatchlist(), max: WATCHLIST_MAX });
+  if (req.method !== 'POST') { res.setHeader('Allow', 'GET, POST'); return send(res, 405, { error: '只接受 GET 或 POST' }); }
+  const origin = req.headers.origin;
+  if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin)) return send(res, 403, { error: '只開放本機網頁修改' });
+  if (req.headers['x-tw-deck'] !== '1') return send(res, 403, { error: '缺少 X-TW-Deck 標頭' });
+  let raw = '';
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 4096) return send(res, 413, { error: '資料太大' });
+  }
+  let ids;
+  try {
+    ids = await saveWatchlist(JSON.parse(raw || '{}').ids);
+  } catch (e) {
+    if (e instanceof SyntaxError) return send(res, 400, { error: '格式不是 JSON' });
+    if (e instanceof WatchlistError) return send(res, e.status, { error: e.message });
+    throw e;
+  }
+  watchVer++;
+  // 不用等五分鐘的快取：直接用新清單補算訊號，換掉快取裡的 signals
+  const s = snap ?? (await getSnapshot().catch(() => null));
+  const signals = await buildSignals(ids, nameMap(s));
+  if (snap) snap = { ...snap, signals };
+  return send(res, 200, { ids, signals });
+}
+
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/api/snapshot') return send(res, 200, await getSnapshot());
     if (url.pathname === '/api/portfolio') return await portfolioApi(req, res);
+    if (url.pathname === '/api/watchlist') return await watchlistApi(req, res);
     const bs = url.pathname.match(/^\/api\/broker-sources\/([a-z0-9-]{1,32})\/sync$/);
     if (bs) return await brokerSyncApi(req, res, bs[1]);
     // 從面板寫入成本基準、處理重複（只在使用者按下儲存／確認時呼叫，防護見 lib/portfolio-edit.mjs）
