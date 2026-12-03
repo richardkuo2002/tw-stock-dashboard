@@ -4,6 +4,7 @@ import { pctColor, rgba, signed, rng, hash, clamp, lerp, easeInOut, TAU } from '
 import { SphereMode } from './viz/sphere.js';
 import { PulseWallMode } from './viz/pulsewall.js';
 import { RrgMode } from './viz/rrg.js';
+import { ClusterMode } from './viz/cluster.js';
 import { ChipsMode } from './viz/chips.js';
 
 const STRIDE = 5; // 每顆粒子輸出：x, y, depth(0 遠～1 近), scale, alpha
@@ -14,7 +15,7 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 export class Galaxy {
   constructor(canvas, tip, onPick) {
     this.cv = canvas; this.tip = tip; this.onPick = onPick;
-    this.modes = [new SphereMode(), new PulseWallMode(), new RrgMode(), new ChipsMode()];
+    this.modes = [new SphereMode(), new PulseWallMode(), new RrgMode(), new ClusterMode(), new ChipsMode()];
     const q = new URLSearchParams(location.search);
     const want = q.get('viz') ?? store.get('galaxy.mode');
     this.mi = Math.max(0, this.modes.findIndex((m) => m.id === want));
