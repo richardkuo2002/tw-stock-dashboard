@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>台股戰情室 // TW-QUANT DECK</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand">
+      <div class="logo">TQ</div>
+      <div>
+        <div class="title">台股戰情室 <span class="dim">// TW-QUANT DECK</span></div>
+        <div class="sub">盤後資料 · <span id="dataDate">--</span> · <span id="status" class="pill">LOADING</span></div>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><label>加權指數</label><b id="hTaiex">--</b><i id="hTaiexChg"></i></div>
+      <div class="stat"><label>櫃買指數</label><b id="hTpex">--</b><i id="hTpexChg"></i></div>
+      <div class="stat"><label>成交值</label><b id="hValue">--</b><i>億元</i></div>
+      <div class="stat"><label>外資</label><b id="hForeign">--</b><i>億元</i></div>
+      <div class="stat"><label>USD/TWD</label><b id="hUsd">--</b><i id="hUsdChg"></i></div>
+      <div class="stat"><label>漲 / 跌</label><b><span class="up" id="hUp">--</span> / <span class="down" id="hDown">--</span></b><i id="hLimit"></i></div>
+    </div>
+    <div class="clock"><div id="clock">--:--:--</div><div class="dim">TPE / UTC+8</div></div>
+  </header>
+
+  <div class="ticker top-ticker"><div class="label live">● SIGNAL</div><div class="track"><div class="tape" id="tapeTop"></div></div></div>
+
+  <main class="grid">
+    <section class="panel p-market">
+      <h3>大盤總覽 <span class="tag">TAIEX</span></h3>
+      <div class="big-row">
+        <div class="big" id="mTaiex">--</div>
+        <div class="big-chg" id="mTaiexChg">--</div>
+      </div>
+      <canvas id="cSpark"></canvas>
+      <div class="breadth"><div class="bar"><span class="up-bg" id="bUp"></span><span class="flat-bg" id="bFlat"></span><span class="down-bg" id="bDown"></span></div>
+        <div class="breadth-lbl"><span class="up" id="bUpN"></span><span class="dim" id="bFlatN"></span><span class="down" id="bDownN"></span></div></div>
+    </section>
+
+    <section class="panel p-inst">
+      <h3>三大法人買賣超 <span class="tag">20D · 億元</span></h3>
+      <div class="legend"><span><i style="background:var(--cyan)"></i>外資</span><span><i style="background:var(--amber)"></i>投信</span><span><i style="background:var(--violet)"></i>自營商</span></div>
+      <canvas id="cInst"></canvas>
+    </section>
+
+    <section class="panel p-margin">
+      <h3>融資餘額 <span class="tag">40D · 億元</span></h3>
+      <div class="kv"><span>今日</span><b id="mMargin">--</b><span>變動</span><b id="mMarginChg">--</b></div>
+      <canvas id="cMargin"></canvas>
+    </section>
+
+    <section class="panel p-dist">
+      <h3>漲跌幅分佈 <span class="tag">ALL STOCKS</span></h3>
+      <canvas id="cDist"></canvas>
+    </section>
+
+    <section class="panel p-kline">
+      <h3><span id="kTitle">加權指數</span> <span class="tag" id="kTag">日K · MA5/20/60</span>
+        <span class="tabs"><button data-k="TAIEX" class="on">加權</button><button data-k="TPEx">櫃買</button></span></h3>
+      <div class="kinfo" id="kInfo"></div>
+      <canvas id="cKline"></canvas>
+    </section>
+
+    <section class="panel p-galaxy">
+      <h3>市場星系 <span class="tag" id="gTag">--</span><span class="hint">拖曳旋轉 · 點擊看個股</span></h3>
+      <canvas id="cGalaxy"></canvas>
+      <div class="g-legend"><span>跌停</span><div class="grad"></div><span>漲停</span><span class="dim">大小＝成交值</span></div>
+      <div class="tip" id="gTip"></div>
+    </section>
+
+    <section class="panel p-signals">
+      <h3>自選股訊號 <span class="tag">SCAN</span></h3>
+      <div class="sig-head"><span>代號</span><span>收盤</span><span>漲跌</span><span>條件</span><span>分數</span></div>
+      <div id="signals" class="sig-list"></div>
+    </section>
+
+    <section class="panel p-foreign">
+      <h3>外資買賣超 <span class="tag">上市 · 億元</span></h3>
+      <div class="two"><div id="fTop" class="rank"></div><div id="fBot" class="rank"></div></div>
+    </section>
+
+    <section class="panel p-movers">
+      <h3>異常量價 <span class="tag">成交值 &gt; 3 億</span></h3>
+      <div id="movers" class="rank"></div>
+    </section>
+
+    <section class="panel p-heat">
+      <h3>產業熱力 <span class="tag">成交值加權</span></h3>
+      <canvas id="cHeat"></canvas>
+      <div class="tip" id="hTip"></div>
+    </section>
+  </main>
+
+  <footer class="ticker bottom-ticker">
+    <div class="label">資料來源：FinMind · 臺灣證券交易所 · 證券櫃檯買賣中心｜僅供研究，非投資建議</div>
+    <div class="track"><div class="tape slow" id="tapeBottom"></div></div>
+  </footer>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

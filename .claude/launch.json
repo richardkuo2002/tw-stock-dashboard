@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "tw-stock-dashboard", "runtimeExecutable": "node", "runtimeArgs": ["server.mjs"], "port": 5173 }
+  ]
+}
