@@ -152,7 +152,7 @@ async function worker() {
       const msg = e.message ?? String(e);
       failed.push([id, msg]);
       // FinMind 超過額度時回 402 / "upper limit"，之後的個股就不用再打了
-      if (/HTTP 402|upper limit/i.test(msg)) quotaHit = msg;
+      if (/HTTP 40[23]|upper limit|額度用完/i.test(msg)) quotaHit = msg;
     }
   }
 }
