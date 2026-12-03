@@ -8,6 +8,7 @@ import { ClusterMode } from './viz/cluster.js';
 import { ChipsMode } from './viz/chips.js';
 import { MineOverlay } from './viz/overlay.js';
 import { parseFilter, serializeFilter, validFilter, applyFilter, filterLabel, filterTitle } from './viz/filter.js';
+import { Z0, ZMIN, ZMAX, clampView, zoomAt, panBy, pinchView, wheelFactor, labelLimit, dotScale } from './viz/zoom.js';
 
 const STRIDE = 5; // 每顆粒子輸出：x, y, depth(0 遠～1 近), scale, alpha
 const TRANS_MS = 2000, STAGGER = 0.38;
@@ -33,6 +34,8 @@ export class Galaxy {
     this.autoAt = performance.now();
     this.yaw = 0.4; this.pitch = this.mode.pitch; this.vyaw = 0.0018;
     this.drag = null; this.hover = null; this.mouse = null;
+    // 縮放與平移（見 viz/zoom.js）：z＝目前狀態；zAnim＝按鈕／重設的動畫目標；ptrs＝按在畫布上的手指（雙指縮放用）
+    this.z = { ...Z0 }; this.zAnim = null; this.ptrs = new Map(); this.pinch = null;
     this.pts = []; this.cur = new Float32Array(0); this.trans = null; this.order = [];
     this.cv.galaxy = this; // 方便在 console 除錯
     this.resize();
@@ -46,7 +49,11 @@ export class Galaxy {
   // ---------- 對外介面 ----------
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w0 = this.w, h0 = this.h;
     this.w = this.cv.clientWidth; this.h = this.cv.clientHeight; this.dpr = dpr;
+    // 畫面大小變了（例如進出全螢幕）：維持倍率，看的位置照比例換算
+    if (w0 && h0 && this.w && this.h && this.z) this.z = clampView({ k: this.z.k, ox: this.z.ox * this.w / w0, oy: this.z.oy * this.h / h0 }, this.w, this.h);
+    this.placeZoom?.();
     this.cv.width = Math.round(this.w * dpr); this.cv.height = Math.round(this.h * dpr);
   }
 
@@ -55,7 +62,7 @@ export class Galaxy {
     on = !!on;
     if (on === this.paused) return;
     this.paused = on;
-    if (on) { this.mouse = null; this.drag = null; this.tip.style.display = 'none'; return; }
+    if (on) { this.mouse = null; this.drag = null; this.pinch = null; this.ptrs.clear(); this.tip.style.display = 'none'; return; }
     this.resize();
     this.autoAt = performance.now();
     if (this.trans) this.trans.t0 = performance.now(); // 暫停期間沒播完的過場（例如第一次載入的噴發）重新播放
@@ -123,14 +130,15 @@ export class Galaxy {
     this.industries = industries;
     this.mine.setPoints(this.pts, ctx.names || ctx.kind !== 'all' ? this.allIds : null);
     for (const m of this.modes) { m.setData(this.pts, industries, ctx); m.out = new Float32Array(this.pts.length * STRIDE); }
-    this.labels = [...this.pts].map((p, i) => [p.value, i]).sort((a, b) => b[0] - a[0]).slice(0, 10).map((x) => x[1]);
+    this.byValue = this.pts.map((p, i) => [p.value, i]).sort((a, b) => b[0] - a[0]).map((x) => x[1]); // 成交值大到小
+    this.labels = this.byValue.slice(0, 10);
     this.order = this.pts.map((_, i) => i);
 
     const snap = new Float32Array(this.pts.length * STRIDE);
     this.pts.forEach((p, i) => {
       const o = i * STRIDE, j = prev.get(p.id);
       if (j !== undefined && oldCur.length) { for (let k = 0; k < STRIDE; k++) snap[o + k] = oldCur[j * STRIDE + k]; }
-      else { snap[o] = this.w / 2; snap[o + 1] = this.h / 2; snap[o + 2] = 0.5; snap[o + 3] = 0.2; snap[o + 4] = 0; }
+      else { snap[o] = this.z.ox + this.w / 2; snap[o + 1] = this.z.oy + this.h / 2; snap[o + 2] = 0.5; snap[o + 3] = 0.2; snap[o + 4] = 0; }
     });
     this.cur = new Float32Array(this.pts.length * STRIDE);
     this.trans = { from: null, snap, t0: performance.now(), dur: prev.size ? 1600 : 2200 };
@@ -162,6 +170,7 @@ export class Galaxy {
     if (i === this.mi) return;
     const from = this.mode;
     this.mi = i; store.set('galaxy.mode', this.mode.id);
+    this.resetZoom(); // 換模式（含輪播）時回到 1 倍：各模式的版面不同，放大的位置沒有意義
     if (this.pts.length) {
       // 若上一個過場還沒走完，從目前畫面位置接著流，不會跳
       const snap = this.trans ? this.cur.slice() : null;
@@ -211,9 +220,13 @@ export class Galaxy {
     this.mineEl = document.createElement('div');
     this.mineEl.className = 'g-mine';
     this.cv.parentElement.append(this.mineEl);
+    this.bindZoomUI();
     window.addEventListener('keydown', (e) => {
-      if (this.paused || e.target.closest?.('input,textarea')) return;
+      if (this.paused || e.target.closest?.('input,textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === '[' || e.key === ']') this.setMode(this.mi + (e.key === ']' ? 1 : -1), true);
+      else if (e.key === '+' || e.key === '=') this.zoomBy(1.5);
+      else if (e.key === '-' || e.key === '_') this.zoomBy(1 / 1.5);
+      else if (e.key === '0') this.resetZoom();
     });
     this.syncUI();
   }
@@ -231,7 +244,62 @@ export class Galaxy {
     this.indBtn.title = filterTitle(f, this.mine.canHold, this.pts.length);
     if (this.hintEl) this.hintEl.textContent = this.mode.hint;
     if (this.legendNote) this.legendNote.textContent = this.mode.legend;
-    this.cv.style.cursor = this.mode.rotate ? '' : 'crosshair';
+    this.syncZoomUI();
+  }
+
+  // ---------- 縮放 ----------
+  // 右下角：「－」「倍率（按了重設）」「＋」，左邊一行操作提示
+  bindZoomUI() {
+    const el = this.zoomEl = document.createElement('div');
+    el.className = 'g-zoom';
+    el.innerHTML = '<span class="gz-hint"></span><button type="button" data-z="out" title="縮小（-）" aria-label="縮小">－</button>'
+      + '<button type="button" data-z="reset" class="gz-k" title="重設縮放（0 或雙擊空白處）" aria-label="重設縮放">1.0×</button>'
+      + '<button type="button" data-z="in" title="放大（+）" aria-label="放大">＋</button>';
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.z === 'in') this.zoomBy(1.5); else if (b.dataset.z === 'out') this.zoomBy(1 / 1.5); else this.resetZoom();
+    });
+    el.addEventListener('dblclick', (e) => e.stopPropagation());
+    this.zoomK = el.querySelector('.gz-k'); this.zoomHint = el.querySelector('.gz-hint');
+    this.zoomIn = el.querySelector('[data-z=in]'); this.zoomOut = el.querySelector('[data-z=out]');
+    this.cv.parentElement.append(el);
+  }
+
+  // 倍率顯示、按鈕能不能按、提示文字、游標（每幀呼叫，沒變就不動 DOM）
+  syncZoomUI() {
+    const k = this.z.k, zoomed = k > 1.001, rot = this.mode.rotate;
+    const touch = window.matchMedia?.('(pointer: coarse)').matches;
+    const key = `${k.toFixed(1)}|${zoomed}|${rot}|${touch}`;
+    if (key === this.zoomKey || !this.zoomEl) return;
+    this.zoomKey = key;
+    this.zoomK.textContent = k.toFixed(1) + '×';
+    this.zoomK.classList.toggle('on', zoomed);
+    this.zoomOut.disabled = k <= ZMIN + 1e-3; this.zoomIn.disabled = k >= ZMAX - 1e-3;
+    const pan = rot ? (touch ? '單指旋轉 · 雙指平移' : 'Shift／右鍵拖曳平移') : (zoomed ? '拖曳平移' : '放大後可拖曳平移');
+    this.zoomHint.textContent = `${touch ? '雙指縮放' : '滾輪／雙指縮放'} · ${pan} · 雙擊空白處重設`;
+    this.cv.style.cursor = rot ? '' : zoomed ? 'grab' : 'crosshair';
+    // 放大時整塊畫布都拿來拖曳，手機上不讓頁面跟著捲動；沒放大時保留上下捲動頁面
+    this.cv.style.touchAction = zoomed ? 'none' : 'pan-y';
+  }
+
+  // 縮放按鈕放在右下角：寬畫面時疊加層的圖例也在右下角，疊在圖例上面；窄畫面放在左下色條那一行的上面
+  placeZoom() {
+    if (!this.zoomEl) return;
+    this.narrow = !!window.matchMedia?.('(max-width: 640px)').matches;
+    this.zoomEl.style.bottom = (this.narrow ? 28 : this.mineHtml ? this.mineEl.offsetHeight + 14 : 8) + 'px';
+  }
+
+  // 按鈕、鍵盤：以畫面中央為中心，平滑縮放
+  zoomBy(f) { const k = (this.zAnim?.k ?? this.z.k) * f; this.zAnim = { k: Math.min(ZMAX, Math.max(ZMIN, k)), sx: this.w / 2, sy: this.h / 2 }; }
+  resetZoom() { if (this.z.k > 1.0001 || this.z.ox || this.z.oy || this.zAnim) this.zAnim = { k: 1, sx: this.w / 2, sy: this.h / 2 }; }
+  // 依經過時間（不是幀數）趨近目標，電腦慢、幀數低時一樣約 0.4 秒到位
+  stepZoom(t) {
+    const a = this.zAnim; if (!a) return;
+    const dt = Math.min(200, Math.max(0, t - (a.t ?? t - 16))); a.t = t;
+    const lk = Math.log(this.z.k), lt = Math.log(a.k), next = Math.exp(lk + (lt - lk) * (1 - Math.exp(-dt / 80)));
+    const done = Math.abs(lt - Math.log(next)) < 0.004;
+    this.z = zoomAt(this.z, a.sx, a.sy, done ? a.k : next, this.w, this.h);
+    if (done) { this.zAnim = null; if (a.k === 1) this.z = { ...Z0 }; }
   }
 
   // ---------- 產業選擇器 ----------
@@ -287,30 +355,85 @@ export class Galaxy {
 
   bindPointer() {
     const cv = this.cv;
-    cv.addEventListener('pointerdown', (e) => { this.drag = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch, moved: false }; cv.setPointerCapture(e.pointerId); });
+    const at = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    const pinchStart = () => {
+      const [a, b] = [...this.ptrs.values()];
+      this.pinch = { z0: { ...this.z }, m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, d0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)) };
+      if (this.drag) this.drag.moved = true; // 兩指放下就不算點擊
+      this.zAnim = null;
+    };
+    cv.addEventListener('pointerdown', (e) => {
+      const p = at(e);
+      this.ptrs.set(e.pointerId, p);
+      try { cv.setPointerCapture(e.pointerId); } catch {}
+      if (this.ptrs.size === 2) return pinchStart();
+      if (this.ptrs.size > 2) return;
+      // 2D 模式拖曳＝平移；3D 模式拖曳＝旋轉，Shift／右鍵／中鍵拖曳＝平移
+      const pan = !this.mode.rotate || e.shiftKey || e.button === 1 || e.button === 2;
+      this.drag = { x: p.x, y: p.y, yaw: this.yaw, pitch: this.pitch, moved: false, pan, z0: { ...this.z }, btn: e.button };
+      if (pan && this.z.k > 1.001) cv.style.cursor = 'grabbing';
+    });
     cv.addEventListener('pointermove', (e) => {
-      if (this.drag) {
-        const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
+      const p = at(e);
+      if (this.ptrs.has(e.pointerId)) this.ptrs.set(e.pointerId, p);
+      if (this.pinch && this.ptrs.size >= 2) {
+        const [a, b] = [...this.ptrs.values()];
+        const m1 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, d = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
+        this.z = pinchView(this.pinch.z0, this.pinch.m0, m1, d / this.pinch.d0, this.w, this.h);
+      } else if (this.drag) {
+        const dx = p.x - this.drag.x, dy = p.y - this.drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 3) this.drag.moved = true;
-        if (this.mode.rotate) {
+        if (this.drag.pan) {
+          if (this.drag.moved) { this.z = panBy(this.drag.z0, dx, dy, this.w, this.h); this.zAnim = null; }
+        } else if (this.mode.rotate) {
           this.yaw = this.drag.yaw + dx * 0.008;
           this.pitch = clamp(this.drag.pitch - dy * 0.006, -1.2, 1.2);
           if (this.trans) this.trans.userPitch = true;
         }
       }
-      this.mouse = { x: e.offsetX, y: e.offsetY };
+      this.mouse = p;
     });
-    cv.addEventListener('pointerup', () => {
-      if (this.drag && !this.drag.moved && this.hover) this.onPick(this.hover.id, this.hover.name);
-      this.drag = null;
-    });
+    const up = (e, cancel) => {
+      const had = this.ptrs.delete(e.pointerId);
+      if (this.pinch) {
+        // 雙指放開一指：剩下那指不接著拖，避免畫面跳一下
+        if (this.ptrs.size < 2) { this.pinch = null; this.drag = null; }
+        return;
+      }
+      if (!cancel && had && this.drag && !this.drag.moved && this.drag.btn === 0 && this.hover) this.onPick(this.hover.id, this.hover.name);
+      this.drag = null; this.zoomKey = null; // 游標樣式還原
+    };
+    cv.addEventListener('pointerup', (e) => up(e, false));
+    cv.addEventListener('pointercancel', (e) => up(e, true));
     cv.addEventListener('pointerleave', () => { this.mouse = null; this.tip.style.display = 'none'; });
+    cv.addEventListener('contextmenu', (e) => e.preventDefault()); // 右鍵拖曳平移，不跳選單
+    // 手機：兩指（或已放大時任何手勢）不讓瀏覽器捲動／縮放整個網頁，交給上面的縮放平移；沒放大時單指照常捲動頁面
+    const block = (e) => { if (e.touches.length >= 2 || this.z.k > 1.001) e.preventDefault(); };
+    cv.addEventListener('touchstart', (e) => { if (e.touches.length >= 2) e.preventDefault(); }, { passive: false });
+    cv.addEventListener('touchmove', block, { passive: false });
+    // 雙擊空白處重設（雙擊在股票上照常是點選）
+    cv.addEventListener('dblclick', () => { if (!this.hover) this.resetZoom(); });
+    // 滾輪／觸控板：以游標為中心縮放。已經是 1 倍還往外縮時不攔，讓頁面照常捲動
+    cv.addEventListener('wheel', (e) => {
+      if (this.paused || !this.pts.length) return;
+      const f = wheelFactor(e, this.h);
+      if (f < 1 && this.z.k <= ZMIN + 1e-3 && !this.zAnim) return;
+      e.preventDefault();
+      const p = at(e);
+      const base = this.zAnim ? zoomAt(this.z, this.zAnim.sx, this.zAnim.sy, this.zAnim.k, this.w, this.h) : this.z;
+      this.zAnim = null;
+      this.z = zoomAt(base, p.x, p.y, base.k * f, this.w, this.h);
+      if (this.z.k <= 1.0001) this.z = { ...Z0 };
+      this.mouse = p;
+    }, { passive: false });
   }
 
   // ---------- 繪製 ----------
   view() {
     const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
-    const S = Math.min(this.w, this.h) * 0.34, cx = this.w / 2, cyy = this.h / 2 + 4;
+    // 放大 k 倍＝各模式在 k 倍大的虛擬畫布上排版；sx/sy/sw/sh＝目前看得到的那塊（虛擬座標），角落的清單、提示用它
+    const { k, ox, oy } = this.z, w = this.w * k, h = this.h * k;
+    const S = Math.min(w, h) * 0.34, cx = w / 2, cyy = h / 2 + 4;
     const q = [0, 0, 0, 1];
     // 3D → 畫面：回傳共用陣列 [x, y, z(正值＝遠), 透視倍率]，呼叫端要立刻取值
     const P = (x, y, z) => {
@@ -320,7 +443,8 @@ export class Galaxy {
       q[0] = cx + x1 * S * f; q[1] = cyy - y2 * S * f; q[2] = z2; q[3] = f;
       return q;
     };
-    return { w: this.w, h: this.h, cx, cy: cyy, S, yaw: this.yaw, pitch: this.pitch, P, portrait: this.h > this.w * 1.05 };
+    return { w, h, cx, cy: cyy, S, yaw: this.yaw, pitch: this.pitch, P, portrait: this.h > this.w * 1.05,
+      zoom: k, dot: dotScale(k), sx: ox, sy: oy, sw: this.w, sh: this.h };
   }
 
   // 篩選後一檔都沒有：在中間說明原因
@@ -355,10 +479,12 @@ export class Galaxy {
       return;
     }
     const sec = t / 1000;
+    this.stepZoom(t); this.syncZoomUI();
+    const { ox, oy } = this.z;
 
     // 自動輪播（滑鼠在星系上或拖曳中時暫停）
     if (this.auto) {
-      if (this.mouse || this.drag) this.autoAt = t;
+      if (this.mouse || this.drag || this.pinch) this.autoAt = t;
       const p = clamp((t - this.autoAt) / AUTO_MS, 0, 1);
       this.autoBtn?.style.setProperty('--p', (p * 100).toFixed(1) + '%');
       if (p >= 1) this.setMode(this.mi + 1, false);
@@ -372,8 +498,10 @@ export class Galaxy {
       if (tr.pitch0 !== undefined && !tr.userPitch && !this.drag) this.pitch = lerp(tr.pitch0, this.mode.pitch, easeInOut(clamp(T / 0.8, 0, 1)));
       if (T >= 1) this.trans = null;
     }
-    if (!this.drag) this.yaw += this.vyaw;
+    if (!this.drag && this.z.k < 1.05) this.yaw += this.vyaw; // 放大看細節時不自動轉，不然看的東西會轉走
     const V = this.view();
+    ctx.translate(-ox, -oy); // 之後都畫在虛擬畫布座標上
+    const vx0 = ox - 24, vx1 = ox + this.w + 24, vy0 = oy - 24, vy1 = oy + this.h + 24; // 看得到的範圍（多留一點邊）
     const n = this.pts.length;
     const mode = this.mode, from = this.trans?.from;
     const fade = this.trans ? easeInOut(clamp(T * 1.4 - 0.25, 0, 1)) : 1; // 背景淡入淡出
@@ -404,12 +532,13 @@ export class Galaxy {
 
     // 粒子
     let near = null, nd = 14 * 14;
-    const m = this.mouse;
+    const m = this.mouse ? { x: this.mouse.x + ox, y: this.mouse.y + oy } : null; // 滑鼠換成虛擬畫布座標
+    const dot = V.dot;
     for (const i of order) {
       const o = i * STRIDE, p = this.pts[i];
       const x = cur[o], y = cur[o + 1], d = cur[o + 2], a = cur[o + 4];
-      if (a <= 0.01) continue;
-      const r = Math.max(0.6, p.size * cur[o + 3] * 0.55);
+      if (a <= 0.01 || x < vx0 || x > vx1 || y < vy0 || y > vy1) continue;
+      const r = Math.max(0.6, p.size * cur[o + 3] * 0.55 * dot);
       ctx.fillStyle = rgba(p.rgb, ((0.35 + d * 0.65) * a).toFixed(3));
       ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
       if (p.hot && a > 0.3) {
@@ -422,15 +551,22 @@ export class Galaxy {
 
     // 大型股標籤（過場中先藏起來）
     const placed = [];
-    const free = (x, y, w, h = 14) => { if (x < 2 || x + w > V.w - 2 || y < 9 || y > V.h - 9 || placed.some((b) => x < b[0] + b[2] && x + w > b[0] && Math.abs(y - b[1]) < Math.max(h, b[3]))) return false; placed.push([x, y, w, h]); return true; };
+    const bottom = V.zoom >= 1.05 ? (this.narrow ? 62 : 30) : 9; // 放大時名稱很多，底部留給圖例和縮放按鈕
+    const free = (x, y, w, h = 14) => { if (x < ox + 2 || x + w > ox + this.w - 2 || y < oy + 9 || y > oy + this.h - bottom || placed.some((b) => x < b[0] + b[2] && x + w > b[0] && Math.abs(y - b[1]) < Math.max(h, b[3]))) return false; placed.push([x, y, w, h]); return true; };
     if (!this.trans) {
       ctx.font = '10px "PingFang TC", sans-serif'; ctx.textAlign = 'left'; ctx.lineWidth = 1;
-      for (const i of this.labels.slice(0, mode.stockLabels ?? 10)) {
+      // 放大後：可標的檔數跟著倍率增加，從成交值大的開始，只標看得到的（放不下的照樣略過）
+      const lim = labelLimit(mode.stockLabels ?? 10, V.zoom), zoomed = V.zoom >= 1.05;
+      let shown = 0;
+      for (const i of zoomed ? this.byValue : this.labels.slice(0, lim)) {
+        if (shown >= lim) break;
         const o = i * STRIDE, p = this.pts[i];
-        if (cur[o + 2] < 0.55 || cur[o + 4] < 0.5) continue;
+        if (cur[o + 2] < (zoomed ? 0.45 : 0.55) || cur[o + 4] < 0.5) continue;
         const x = cur[o], y = cur[o + 1];
+        if (x < ox || x > ox + this.w || y < oy || y > oy + this.h) continue;
         const pct = signed(p.pct, 2);
         if (!free(x + 18, y - 12, ctx.measureText(p.name + pct).width + 8)) continue;
+        shown++;
         ctx.strokeStyle = 'rgba(201,214,232,.35)'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 12, y - 12); ctx.lineTo(x + 18, y - 12); ctx.stroke();
         ctx.fillStyle = '#eaf3ff'; ctx.fillText(p.name, x + 20, y - 9);
         ctx.fillStyle = `rgb(${p.rgb})`; ctx.fillText(pct, x + 20 + ctx.measureText(p.name).width + 4, y - 9);
@@ -444,7 +580,7 @@ export class Galaxy {
     const mres = this.mine.draw(ctx, V, this.overlay, cur, this.pts, mode, this.trans ? Math.max(0.35, fade) : 1, !!this.trans, sec, free);
     if (this.mineEl) {
       const html = this.mine.legendHtml(this.overlay, mres, mode);
-      if (html !== this.mineHtml) { this.mineHtml = html; this.mineEl.innerHTML = html; this.mineEl.style.display = html ? '' : 'none'; }
+      if (html !== this.mineHtml) { this.mineHtml = html; this.mineEl.innerHTML = html; this.mineEl.style.display = html ? '' : 'none'; this.placeZoom(); }
     }
 
     // 模式自己的提示（例如產業圓圈）：mode.pickExtra(滑鼠或 null, V) 回傳 { x, y, r, html }，有的話優先於個股提示
@@ -452,8 +588,9 @@ export class Galaxy {
     if (ex) {
       near = null;
       const tip = this.tip; tip.style.display = 'block';
-      tip.style.left = Math.max(4, Math.min(ex.x + (ex.r ?? 0) + 12, this.w - 260)) + 'px';
-      tip.style.top = (ex.y > this.h - 90 ? ex.y - 74 : ex.y + (ex.r ?? 0) + 10) + 'px';
+      const exx = ex.x - ox, exy = ex.y - oy; // 換回畫面座標
+      tip.style.left = Math.max(4, Math.min(exx + (ex.r ?? 0) + 12, this.w - 260)) + 'px';
+      tip.style.top = (exy > this.h - 90 ? exy - 74 : exy + (ex.r ?? 0) + 10) + 'px';
       tip.innerHTML = ex.html;
     }
 
@@ -469,8 +606,9 @@ export class Galaxy {
       tip.innerHTML = `<b>${p.id} ${p.name}</b>　<span style="color:rgb(${p.rgb})">${signed(p.pct, 2)}</span><br><span class="dim">${p.ind} · 收 ${p.close} · ${(p.value / 1e8).toFixed(1)} 億${extra ? ' · ' + extra : ''}</span>${this.mine.tipLine(this.overlay, p)}`;
       // 依提示框實際大小擺放（模式的 describe 可能多加幾行）
       const tw = Math.max(200, tip.offsetWidth + 4), th = Math.max(50, tip.offsetHeight + 4);
-      tip.style.left = Math.max(4, Math.min(x + 16, this.w - tw)) + 'px';
-      tip.style.top = (y > this.h - th - 20 ? y - th : y + 20) + 'px';
+      const tx = x - ox, ty = y - oy; // 換回畫面座標
+      tip.style.left = Math.max(4, Math.min(tx + 16, this.w - tw)) + 'px';
+      tip.style.top = (ty > this.h - th - 20 ? ty - th : ty + 20) + 'px';
     } else if (near === null && !ex) this.tip.style.display = 'none';
   }
 }

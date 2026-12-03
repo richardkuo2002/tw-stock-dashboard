@@ -148,6 +148,14 @@ canvas { display: block; width: 100%; flex: 1; min-height: 0; }
 /* 工具列放不下時，模式按鈕列縮起來可以左右滑，不會蓋到右邊的「產業」「全螢幕」 */
 .p-main [data-galaxy-bar] .vtabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .p-main [data-galaxy-bar] .vtabs::-webkit-scrollbar { display: none; }
+/* 星系縮放：右下角的「－ 倍率 ＋」與操作提示（疊加層圖例出現時由 galaxy.js 往上推） */
+.g-zoom { position: absolute; right: 10px; bottom: 8px; z-index: 4; display: flex; align-items: center; gap: 3px; font-size: 10px; color: var(--dim); }
+.g-zoom .gz-hint { margin-right: 4px; padding: 1px 6px; background: rgba(4,6,11,.6); white-space: nowrap; pointer-events: none; }
+.g-zoom button { font: 400 12px var(--mono); min-width: 24px; height: 22px; padding: 0 5px; color: var(--dim); background: rgba(4,6,11,.75); border: 1px solid var(--line2); cursor: pointer; }
+.g-zoom button:hover:not(:disabled) { color: var(--text); border-color: var(--cyan); }
+.g-zoom button:disabled { opacity: .35; cursor: default; }
+.g-zoom .gz-k { font-size: 10px; min-width: 40px; }
+.g-zoom .gz-k.on { color: var(--cyan); border-color: var(--cyan); }
 .g-ind { position: absolute; top: 6px; right: 8px; z-index: 6; width: min(340px, calc(100% - 16px)); max-height: calc(100% - 12px); display: flex; flex-direction: column; font-size: 11px; color: #c7d4e6; background: rgba(4,6,11,.94); border: 1px solid var(--cyan); box-shadow: 0 0 18px rgba(62,232,255,.22); }
 .g-ind[hidden] { display: none; }
 .g-ind .gi-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 4px; }
@@ -172,8 +180,10 @@ canvas { display: block; width: 100%; flex: 1; min-height: 0; }
 .g-ind .gi-foot { padding: 4px 8px 6px; font-size: 9.5px; border-top: 1px solid var(--line2); line-height: 1.4; }
 @media (max-width: 640px) {
   /* 窄畫面：圖例只留標題、沒畫到的代號和自選股，放在左下色條上面 */
-  .g-mine { left: 8px; right: auto; bottom: 30px; max-width: 70%; font-size: 9.5px; padding: 3px 6px; }
+  .g-mine { left: 8px; right: auto; bottom: 30px; max-width: min(70%, calc(100% - 140px)); font-size: 9.5px; padding: 3px 6px; } /* 右邊留給縮放按鈕 */
   .g-mine .ml:not(:last-child), .g-mine .mm .nm { display: none; }
+  .g-zoom .gz-hint { display: none; }
+  .g-zoom button { min-width: 30px; height: 28px; }
   /* 工具列放不下：展示模式的按鈕列換到第二行，還是太長就左右滑動（不然「持股」開關會被擠出畫面） */
   .p-main.on-showcase h3 { flex-wrap: wrap; row-gap: 4px; }
   .p-main [data-galaxy-bar] { flex: 1 0 100%; order: 3; }

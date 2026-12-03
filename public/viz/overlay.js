@@ -83,7 +83,9 @@ export class MineOverlay {
       const o = i * STRIDE;
       return cur[o + 4] >= SEEN && cur[o] >= -4 && cur[o] <= V.w + 4 && cur[o + 1] >= -4 && cur[o + 1] <= V.h + 4;
     };
-    const radius = (i) => Math.max(0.6, pts[i].size * cur[i * STRIDE + 3] * 0.55);
+    const radius = (i) => Math.max(0.6, pts[i].size * cur[i * STRIDE + 3] * 0.55 * (V.dot ?? 1));
+    // 放大時畫布比畫面大：標籤要擠在「看得到的那塊」裡（sx/sy/sw/sh，沒有就是整個畫布）
+    const vx = V.sx ?? 0, vy = V.sy ?? 0, vw = V.sw ?? V.w, vh = V.sh ?? V.h;
 
     // 先決定哪些在畫面上
     const holds = showHold ? this.holdings ?? [] : [];
@@ -141,7 +143,7 @@ export class MineOverlay {
 
     // 標籤（過場中先藏起來）：代號名稱＋損益 %，模式有說明時多一行
     if (!moving) {
-      const small = V.w < 560;
+      const small = vw < 560;
       ctx.font = `600 ${small ? 10 : 11}px "PingFang TC", sans-serif`; ctx.textAlign = 'left';
       // force：放不下時還是畫（只給比重最大的那檔；窄畫面其他放不下就略過，避免疊成一團）
       const tag = (x, y, r, l1, l2, col, l1b, stroke, force) => {
@@ -149,7 +151,7 @@ export class MineOverlay {
         const bh = l2 ? 30 : 16;
         let pos = null;
         for (const [dx, dy] of [[r + 6, -bh - 2], [r + 6, 2], [-r - 6 - w, -bh - 2], [-r - 6 - w, 2], [-w / 2, -r - bh - 6], [-w / 2, r + 6]]) {
-          const tx = clamp(x + dx, 4, V.w - w - 4), ty = clamp(y + dy, 4, V.h - bh - 4);
+          const tx = clamp(x + dx, vx + 4, vx + vw - w - 4), ty = clamp(y + dy, vy + 4, vy + vh - bh - 4);
           pos ??= [tx, ty];
           if (free(tx, ty + bh / 2, w, bh)) { pos = [tx, ty, 1]; break; }
         }

@@ -132,7 +132,7 @@ export class ChipsMode {
     for (let i = 0; i < this.pts.length; i++) {
       const d = this.info[i]; if (!d || d.thin) continue;
       const o = i * 5; if (out[o + 4] < 0.5) continue;
-      const r = Math.max(0.6, this.pts[i].size * out[o + 3] * 0.55);
+      const r = Math.max(0.6, this.pts[i].size * out[o + 3] * 0.55 * V.dot);
       const s = Math.abs(d.fs) >= Math.abs(d.ts) ? d.fs : d.ts;
       if (Math.abs(s) >= STREAK) {
         ctx.strokeStyle = s > 0 ? 'rgba(255,209,102,.7)' : 'rgba(110,170,255,.7)';
@@ -189,10 +189,10 @@ export class ChipsMode {
       : !ready ? `歷史資料準備中（${h.status.days ?? '?'}／${h.status.target ?? 70} 天），先用已有的部分` : '';
     if (msg) {
       ctx.font = '600 12px "PingFang TC", sans-serif'; ctx.textAlign = 'center';
-      const w = ctx.measureText(msg).width + 20, y = this.h ? 40 : V.cy;
-      ctx.fillStyle = 'rgba(4,6,11,.8)'; ctx.fillRect(V.cx - w / 2, y - 12, w, 22);
-      ctx.strokeStyle = err && !h ? 'rgba(255,77,94,.7)' : 'rgba(62,232,255,.5)'; ctx.strokeRect(V.cx - w / 2 + 0.5, y - 11.5, w - 1, 21);
-      ctx.fillStyle = '#dbe7f7'; ctx.fillText(msg, V.cx, y + 4);
+      const mx = V.sx + V.sw / 2, w = ctx.measureText(msg).width + 20, y = V.sy + (this.h ? 40 : V.sh / 2); // 畫面上方／中央（放大時也一樣）
+      ctx.fillStyle = 'rgba(4,6,11,.8)'; ctx.fillRect(mx - w / 2, y - 12, w, 22);
+      ctx.strokeStyle = err && !h ? 'rgba(255,77,94,.7)' : 'rgba(62,232,255,.5)'; ctx.strokeRect(mx - w / 2 + 0.5, y - 11.5, w - 1, 21);
+      ctx.fillStyle = '#dbe7f7'; ctx.fillText(msg, mx, y + 4);
     }
     ctx.restore();
   }
@@ -207,9 +207,9 @@ export class ChipsMode {
     rows.push(['h', `土洋同賣（${this.nSell} 檔）`, SELL]);
     for (const i of this.sells) rows.push(['r', ...fmt(i)]);
     if (!this.sells.length) rows.push(['n', '目前沒有']);
-    const small = V.w < 560;
-    const x = 10, lh = small ? 12 : 13.5;
-    let y = 22;
+    const small = V.sw < 560;
+    const x = V.sx + 10, lh = small ? 12 : 13.5; // 固定在畫面左上角（放大平移時不跟著跑）
+    let y = V.sy + 22;
     ctx.textAlign = 'left';
     const w = small ? 214 : 240;
     ctx.fillStyle = 'rgba(4,6,11,.62)'; ctx.fillRect(x - 6, y - 12, w, rows.length * lh + 8);
