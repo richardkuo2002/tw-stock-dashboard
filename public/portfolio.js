@@ -7,6 +7,7 @@
 // 持股資料只從本機 node server.mjs 的 /api/portfolio 讀取；靜態版不會有這支 API。
 
 import { corpBadge, corpBanner, corpHint, loadCorpActions } from './corp-actions.js';
+import { checkupBlock, bindCheckup } from './checkup.js';
 
 const STATIC = document.querySelector('meta[name="tw-deck-mode"]')?.content === 'static';
 const PALETTE = ['#3ee8ff', '#a68bff', '#ffc857', '#5b8cff', '#ff9ad5', '#7fdbca', '#c9b6ff', '#ffb27a'];
@@ -502,6 +503,7 @@ function render(d) {
       <div class="pf-stat"><label>今日損益</label><b class="${cls(t.dayPnl)}">${money(t.dayPnl, true)}</b><i class="${cls(t.dayPct)}">${Number.isFinite(t.dayPct) ? sgn(t.dayPct, 2) + '%' : '--'} · ${esc(d.dataDate ?? '--')}</i></div>
       <button class="pf-btn" data-pf="reload" title="${d.sync ? '重新讀取 portfolio.json 和券商同步的資料' : '重新讀取 portfolio.json'}">⟳ 重新讀取</button>
     </div>
+    ${checkupBlock(d, ctx?.snap)}
     <div class="pf-body">
       <div class="pf-table"><table>
         <thead><tr><th>代號 名稱</th><th>股數</th><th>均價</th><th>收盤</th><th>市值</th><th>損益</th><th>報酬率</th><th>今日漲跌</th><th>訊號</th></tr></thead>
@@ -615,6 +617,7 @@ export async function mount(containerEl, context = {}) {
   root.addEventListener('click', onClick);
   root.removeEventListener('input', onInput);
   root.addEventListener('input', onInput);
+  bindCheckup(root);
   try {
     const r = await fetchPortfolio();
     if (r.ok && r.body?.holdings) { last = r.body; render(r.body); return true; }
@@ -629,7 +632,7 @@ export async function mount(containerEl, context = {}) {
   }
 }
 
-// 輪動警示（public/viz/rotation-alerts.js，由 app.js 透過 ctx.rotationBadge 提供）算好了：重畫一次表格
+// 輪動警示（public/viz/rotation-alerts.js，由 app.js 透過 ctx.rotationBadge 提供）算好了：重畫一次表格（持股體檢也一起用新的歷史資料重算）
 export function refreshBadges() { if (last && root && !editing()) render(last); }
 
 export async function update(snap) {

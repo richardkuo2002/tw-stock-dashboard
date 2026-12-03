@@ -33,7 +33,7 @@ test('build-static 的防護規則會擋下券商同步的資料', () => {
   const state = readFileSync(new URL('./fixtures/state.ok.json', import.meta.url), 'utf8');
   assert.ok(HOLDING_PATTERNS.some((re) => re.test(state)), 'state.json 格式要被擋下');
   assert.ok(HOLDING_PATTERNS.some((re) => re.test(JSON.stringify({ fills: { '2026-12-02': [] } }))), '成交帳本要被擋下');
-  for (const f of ['public/portfolio.js', 'public/corp-actions.js']) assert.ok(!HOLDING_PATTERNS.some((re) => re.test(readFileSync(resolve(ROOT, f), 'utf8'))), `${f} 不能被誤判`);
+  for (const f of ['public/portfolio.js', 'public/corp-actions.js', 'public/checkup.js']) assert.ok(!HOLDING_PATTERNS.some((re) => re.test(readFileSync(resolve(ROOT, f), 'utf8'))), `${f} 不能被誤判`);
   assert.match(src, /broker-sources\.\*\\\.json/, '檔名 broker-sources*.json 也要擋');
 });
 
