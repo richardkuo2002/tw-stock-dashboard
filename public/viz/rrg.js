@@ -19,7 +19,11 @@ export class RrgMode {
   id = 'rrg'; label = '輪動'; title = '類股輪動圖（RRG）：產業相對大盤的強度與動能，軌跡為最近 10 天';
   hint = '右上＝比大盤強且還在加速 · 軌跡由淡到亮＝舊到新 · 滑鼠移到圓圈看數值';
   legend = '圈大小＝成交值 · 常見輪動：順時針（改善→領先→轉弱→落後）';
-  rotate = false; pitch = 0.32; stockLabels = 0;
+  rotate = false; pitch = 0.32;
+  groupNoun = '類股圈'; focusRoot = '全部類股';
+  fd = 0; fkey = null; hot = -1;
+  // 平常不標個股名稱；點進某個類股（下鑽）後標成交值大的成分股
+  get stockLabels() { return this.fd > 0.6 ? 14 : 0; }
 
   // ctx.names：展示模式的產業篩選（Set，只畫這些產業的軌跡）；null＝全部產業
   setData(pts, industries, ctx) { this.pts = pts; this.names = ctx?.names ?? null; this.src = null; }
@@ -28,7 +32,8 @@ export class RrgMode {
   sync() {
     const h = getHistory();
     if (h === this.src && this.pts === this.srcPts) return h;
-    this.src = h; this.srcPts = this.pts;
+    this.src = h; this.srcPts = this.pts; this.fext = null;
+    this.srr = h?.stockRrg?.data ?? {}; // 個股 RRG：id → [x, y, x, y, …]（舊到新）
     const inds = (h?.industries ?? []).filter((d) => d.trail?.length && (!this.names || this.names.has(d.name)));
     const maxV = Math.max(1, ...inds.map((d) => d.value));
     let ex = 1, ey = 1;
@@ -47,10 +52,29 @@ export class RrgMode {
     return h;
   }
 
+  // 下鑽的那個類股：成分股（有個股 RRG 的）與它們加上類股軌跡的範圍
+  focusInfo() {
+    if (!this.fkey || !this.inds?.length) return null;
+    if (this.fext?.key === this.fkey) return this.fext;
+    const d = this.inds.find((x) => x.name === this.fkey);
+    if (!d) return null;
+    let ex = 0.5, ey = 0.5;
+    for (const t of d.trail) { ex = Math.max(ex, Math.abs(t.x - 100)); ey = Math.max(ey, Math.abs(t.y - 100)); }
+    const mem = [];
+    (this.pts ?? []).forEach((p, i) => {
+      if (this.home[i] !== d) return;
+      const xy = this.srr[p.id];
+      if (xy) { mem.push(i); for (let k = 0; k < xy.length; k += 2) if (xy[k] != null && xy[k + 1] != null) { ex = Math.max(ex, Math.abs(xy[k] - 100)); ey = Math.max(ey, Math.abs(xy[k + 1] - 100)); } }
+    });
+    return (this.fext = { key: this.fkey, d, mem, ext: [ex * 1.1, ey * 1.12] });
+  }
+
   layout(V) {
     const narrow = V.w < 640;
     const x0 = narrow ? 34 : 40, x1 = V.w - (narrow ? 10 : 16), y0 = 26, y1 = V.h - 40;
-    const [ex, ey] = this.ext ?? [2, 2];
+    let [ex, ey] = this.ext ?? [2, 2];
+    const fi = this.fd > 0 ? this.focusInfo() : null;
+    if (fi) { const e = this.ease(); ex = lerp(ex, fi.ext[0], e); ey = lerp(ey, fi.ext[1], e); } // 座標範圍跟著下鑽程度換成成分股的範圍
     return {
       x0, x1, y0, y1, narrow,
       X: (v) => lerp(x0, x1, clamp((v - 100) / ex, -1, 1) * 0.5 + 0.5),
@@ -58,9 +82,14 @@ export class RrgMode {
     };
   }
 
+  ease() { const k = this.fd; return k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2; }
+
   update(sec, V, out, pts) {
     this.sync();
+    this.fd = V.focus?.fd ?? 0; this.fkey = V.focus?.key ?? null;
+    this.hotShown = this.hot; this.hot = -1; // 上一幀滑鼠所指的個股（describe 會在畫完背景之後才設定）
     const L = this.layout(V), ready = this.inds.length > 0;
+    const fi = this.fd > 0 ? this.focusInfo() : null, e = this.ease();
     const cx = (L.x0 + L.x1) / 2, cy = (L.y0 + L.y1) / 2;
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i], d = ready ? this.home[i] : null, o = i * 5;
@@ -70,6 +99,13 @@ export class RrgMode {
         out[o] = L.X(d.rsRatio) + Math.cos(ang) * rad;
         out[o + 1] = L.Y(d.rsMomentum) + Math.sin(ang) * rad * 0.85;
         out[o + 2] = 0.7; out[o + 3] = 0.55; out[o + 4] = d.main ? 0.85 : 0.5;
+        if (fi && d === fi.d) { // 下鑽：成分股從產業圈旁移到自己的 RRG 位置（沒有個股資料的留在圈旁、淡一點）
+          const xy = this.srr[p.id], n = xy?.length ?? 0;
+          if (n && xy[n - 2] != null && xy[n - 1] != null) {
+            out[o] = lerp(out[o], L.X(xy[n - 2]), e); out[o + 1] = lerp(out[o + 1], L.Y(xy[n - 1]), e);
+            out[o + 3] = lerp(0.55, 0.8, e); out[o + 4] = lerp(out[o + 4], 0.95, e);
+          } else out[o + 4] = lerp(out[o + 4], 0.3, e);
+        }
       } else if (ready) {
         // 不在產業清單裡的股票：收在底部邊緣一條淡淡的帶子，不擋主圖
         out[o] = lerp(L.x0, L.x1, (i * 0.618034) % 1);
@@ -129,11 +165,13 @@ export class RrgMode {
       ctx.font = '10.5px "PingFang TC", sans-serif'; ctx.fillStyle = rgba(Q.rgb, 0.55); ctx.fillText(Q.note, x, y + big + 15);
     }
     // 軌跡：由淡到亮（舊→新），用中點二次曲線畫得平滑一點，每天一個小點
-    const focus = this.hoverName;
+    const focus = this.hoverName, fd = this.fd, fi = fd > 0 ? this.focusInfo() : null;
     for (const d of this.inds ?? []) {
-      const Q = QUAD[d.q], hot = focus === d.name;
-      const tr = hot || d.main ? d.trail : d.trail.slice(-4), n = tr.length;
-      const base = hot ? 1 : (d.main ? 0.8 : 0.3) * (focus ? 0.35 : 1);
+      const Q = QUAD[d.q], hot = focus === d.name, mine = fi?.d === d;
+      if (fi && !mine && fd > 0.99) continue;
+      const tr = hot || d.main || mine ? d.trail : d.trail.slice(-4), n = tr.length;
+      // 下鑽：其他類股淡出；這個類股本身保留成淡淡的參考軌跡
+      const base = (hot ? 1 : (d.main ? 0.8 : 0.3) * (focus ? 0.35 : 1)) * (!fi ? 1 : mine ? lerp(1, 0.4, fd) : 1 - fd);
       const px = tr.map((t) => L.X(t.x)), py = tr.map((t) => L.Y(t.y));
       ctx.lineWidth = hot ? 2.4 : d.main ? 1.5 : 1;
       for (let j = 1; j < n; j++) {
@@ -145,7 +183,7 @@ export class RrgMode {
         if (j === 1) ctx.lineTo(bx, by); else ctx.quadraticCurveTo(px[j - 1], py[j - 1], bx, by);
         ctx.stroke();
       }
-      if (!d.main && !hot) continue;
+      if (!d.main && !hot && !mine) continue;
       for (let j = 0; j < n - 1; j++) {
         ctx.fillStyle = rgba(Q.rgb, (base * (0.2 + 0.7 * j / (n - 1))).toFixed(3));
         ctx.beginPath(); ctx.arc(px[j], py[j], hot ? 2.4 : 1.6, 0, TAU); ctx.fill();
@@ -155,7 +193,31 @@ export class RrgMode {
         ctx.fillText(tr[0].date.slice(5), px[0], py[0] - 6);
       }
     }
+    if (fi) this.drawStockTrails(ctx, L, fi);
     ctx.restore();
+  }
+
+  // 下鑽：成分股各自最近 10 天的軌跡（由淡到亮＝舊到新），滑鼠所指的那檔加粗
+  drawStockTrails(ctx, L, fi) {
+    const fd = this.fd, pts = this.pts;
+    const H = this.hotShown;
+    for (const i of [...fi.mem.filter((i) => i !== H), ...fi.mem.filter((i) => i === H)]) {
+      const xy = this.srr[pts[i].id], hot = i === H;
+      const P = [];
+      for (let k = 0; k < xy.length; k += 2) if (xy[k] != null && xy[k + 1] != null) P.push([L.X(xy[k]), L.Y(xy[k + 1]), k / 2]);
+      if (P.length < 2) continue;
+      const Q = QUAD[quadOf(xy[xy.length - 2], xy[xy.length - 1])];
+      ctx.lineWidth = hot ? 2.2 : 1;
+      for (let j = 1; j < P.length; j++) {
+        const k = j / (P.length - 1);
+        ctx.strokeStyle = rgba(hot ? [62, 232, 255] : Q.rgb, ((hot ? 1 : H >= 0 ? 0.18 : 0.32) * fd * (0.08 + 0.92 * k)).toFixed(3)); // 指著某檔時其他軌跡更淡
+        ctx.beginPath(); ctx.moveTo(P[j - 1][0], P[j - 1][1]); ctx.lineTo(P[j][0], P[j][1]); ctx.stroke();
+      }
+      if (hot) { // 起點日期
+        ctx.font = `10px ${MONO}`; ctx.fillStyle = '#9ff3ff'; ctx.textAlign = 'center';
+        ctx.fillText(xyDate(this.src, P[0][2]), P[0][0], P[0][1] - 6); ctx.textAlign = 'left';
+      }
+    }
   }
 
   front(ctx, V, a, sec, free) {
@@ -180,8 +242,11 @@ export class RrgMode {
     }
     // 終點的箭頭與圓圈（小的先畫，大的蓋在上面）
     const list = [...this.inds].reverse();
+    const fd = this.fd, fi = fd > 0 ? this.focusInfo() : null;
     for (const d of list) {
-      const Q = QUAD[d.q], tr = d.trail, n = tr.length, hot = this.hoverName === d.name;
+      const Q = QUAD[d.q], tr = d.trail, n = tr.length, hot = this.hoverName === d.name, mine = fi?.d === d;
+      if (fi && !mine && fd > 0.99) continue;
+      ctx.globalAlpha = a * (!fi ? 1 : mine ? lerp(1, 0.45, fd) : 1 - fd); // 下鑽：其他類股淡出，這個類股的圈淡淡留著
       const x = L.X(d.rsRatio), y = L.Y(d.rsMomentum);
       if (n >= 2 && (d.main || hot)) { // 箭頭：從前一天指向今天，停在圓圈邊上
         const px = L.X(tr[n - 2].x), py = L.Y(tr[n - 2].y), ang = Math.atan2(y - py, x - px);
@@ -201,8 +266,10 @@ export class RrgMode {
     ctx.font = '600 10.5px "PingFang TC", sans-serif'; ctx.textAlign = 'left';
     const hotInd = this.inds.find((d) => d.name === this.hoverName);
     for (const d of hotInd ? [hotInd, ...this.inds.filter((x) => x !== hotInd)] : this.inds) {
-      const hot = d === hotInd;
-      if (!d.main && !hot && L.narrow) continue;
+      const hot = d === hotInd, mine = fi?.d === d;
+      if (fi && !mine && fd > 0.5) continue;
+      ctx.globalAlpha = a * (!fi ? 1 : mine ? lerp(1, 0.6, fd) : 1 - fd * 2);
+      if (!d.main && !hot && !mine && L.narrow) continue;
       const x = L.X(d.rsRatio), y = L.Y(d.rsMomentum), name = shortInd(d.name);
       const w = ctx.measureText(name).width + 6, lx = x + d.r + 3;
       if (!free(lx, y, w) && !hot) continue;
@@ -211,9 +278,11 @@ export class RrgMode {
     }
     // 資料日期
     // 軌跡期間（放在上方中間，底部留給圖例）
+    ctx.globalAlpha = a;
     ctx.font = `10px ${MONO}`; ctx.fillStyle = '#6f86a3'; ctx.textAlign = 'center';
     const tr0 = this.inds[0].trail;
-    ctx.fillText(`軌跡 ${tr0[0].date} → ${h.asOf ?? tr0[tr0.length - 1].date}`, (L.x0 + L.x1) / 2, L.y0 - 10);
+    const sub = !(fi && fd > 0.5) ? '' : L.narrow ? ` · ${fi.mem.length} 檔` : ` · ${fi.d.name} 成分股 ${fi.mem.length} 檔（淡色圈與軌跡＝類股本身）`;
+    ctx.fillText(`軌跡 ${tr0[0].date} → ${h.asOf ?? tr0[tr0.length - 1].date}${sub}`, (L.x0 + L.x1) / 2, L.y0 - 10);
     ctx.restore();
   }
 
@@ -228,9 +297,28 @@ export class RrgMode {
   missReason(i) { return this.inds?.length ? '產業不在輪動圖裡' : '歷史資料準備中'; }
 
   // 滑鼠在產業圓圈上：回傳提示（引擎會優先顯示這個，不顯示個股）。m 是 null 代表滑鼠不在畫面上或正在過場
+  // 滑鼠所在的類股圈（下鑽中不算，讓滑鼠可以指到成分股）
+  circleAt(m, V) {
+    if (!m || !this.inds?.length || this.fd > 0.05) return null;
+    const L = this.layout(V);
+    let best = null, bd = Infinity;
+    for (const d of this.inds) {
+      const x = L.X(d.rsRatio), y = L.Y(d.rsMomentum), dd = Math.hypot(m.x - x, m.y - y);
+      if (dd <= Math.max(d.r + 2, 8) && dd - d.r < bd) { bd = dd - d.r; best = { d, x, y }; }
+    }
+    return best;
+  }
+  pickGroup(m, V) { const b = this.circleAt(m, V); return b ? { key: b.d.name } : null; }
+  focusMember(i, key) { return this.home?.[i]?.name === key; }
+  focusTarget(key) {
+    this.sync();
+    const d = this.inds?.find((x) => x.name === key);
+    return d ? { kind: 'morph', key: d.name, label: d.name } : null;
+  }
+
   pickExtra(m, V) {
     this.hoverName = null;
-    if (!m || !this.inds?.length) return null;
+    if (!m || !this.inds?.length || this.fd > 0.05) return null;
     const mx = m.x, my = m.y;
     const L = this.layout(V);
     let best = null, bd = Infinity;
@@ -243,10 +331,35 @@ export class RrgMode {
     this.hoverName = d.name;
     const pc = (v) => `<span style="color:${v > 0 ? '#ff6b7a' : v < 0 ? '#3fe0a0' : '#8aa0bb'}">${signed(v ?? 0, 2)}</span>`;
     return {
-      x: best.x, y: best.y, r: d.r,
+      x: best.x, y: best.y, r: d.r, click: true,
       html: `<b>${d.name}</b>　<span style="color:rgb(${Q.rgb})">${Q.name}</span>　<span class="dim">${Q.note}</span><br>`
         + `<span class="dim">RS-Ratio</span> ${d.rsRatio.toFixed(2)}　<span class="dim">RS-Momentum</span> ${d.rsMomentum.toFixed(2)}<br>`
-        + `<span class="dim">近 20 日</span> ${pc(d.pct20)}　<span class="dim">今日</span> ${pc(d.pct)}　<span class="dim">${d.count} 檔 · ${(d.value / 1e8).toFixed(0)} 億</span>`,
+        + `<span class="dim">近 20 日</span> ${pc(d.pct20)}　<span class="dim">今日</span> ${pc(d.pct)}　<span class="dim">${d.count} 檔 · ${(d.value / 1e8).toFixed(0)} 億</span><br>`
+        + `<span class="dim">點一下放大，看成分股各自的位置與軌跡</span>`,
     };
   }
+
+  // 個股提示：所在象限與近 10 天的軌跡方向（引擎接在「收盤 · 成交值 · 」後面）
+  describe(p, i) {
+    this.hot = i;
+    const xy = this.srr?.[p.id];
+    if (!xy) return this.src ? '成交太少，沒有個股輪動資料' : '';
+    const n = xy.length, x = xy[n - 2], y = xy[n - 1];
+    let k0 = 0; while (k0 < n - 2 && (xy[k0] == null || xy[k0 + 1] == null)) k0 += 2;
+    const Q = QUAD[quadOf(x, y)], Q0 = QUAD[quadOf(xy[k0], xy[k0 + 1])];
+    const days = (n - k0) / 2;
+    const d = trend(x - xy[k0], y - xy[k0 + 1]);
+    return `<span style="color:rgb(${Q.rgb})">${Q.name}象限</span>（RS-Ratio ${x.toFixed(2)}、RS-Momentum ${y.toFixed(2)}）`
+      + `<br>近 ${days} 天往 ${d}${Q0 !== Q ? `，由${Q0.name}進入${Q.name}` : `，一直在${Q.name}`}`;
+  }
 }
+
+// 軌跡方向：右＝相對大盤變強、上＝動能加速
+function trend(dx, dy) {
+  const h = Math.abs(dx) < 0.15 ? '' : dx > 0 ? '右' : '左', v = Math.abs(dy) < 0.15 ? '' : dy > 0 ? '上' : '下';
+  const arrow = { 右上: '↗', 右下: '↘', 左上: '↖', 左下: '↙', 右: '→', 左: '←', 上: '↑', 下: '↓', '': '·' }[h + v];
+  const words = [h === '右' ? '強度轉強' : h === '左' ? '強度轉弱' : '', v === '上' ? '動能加速' : v === '下' ? '動能減弱' : ''].filter(Boolean).join('、') || '幾乎沒動';
+  return `${h + v || '原地'} ${arrow}（${words}）`;
+}
+// 個股軌跡第 k 天的日期（history.stockRrg.dates，月-日）
+function xyDate(h, k) { return (h?.stockRrg?.dates?.[k] ?? '').slice(5); }

@@ -8,7 +8,7 @@ import { ClusterMode } from './viz/cluster.js';
 import { ChipsMode } from './viz/chips.js';
 import { MineOverlay } from './viz/overlay.js';
 import { parseFilter, serializeFilter, validFilter, applyFilter, filterLabel, filterTitle } from './viz/filter.js';
-import { Z0, ZMIN, ZMAX, clampView, zoomAt, panBy, pinchView, wheelFactor, labelLimit, dotScale } from './viz/zoom.js';
+import { Z0, ZMIN, ZMAX, clampView, zoomAt, panBy, pinchView, wheelFactor, labelLimit, dotScale, cameraDepth, toDepth, fromDepth, faceAngles, parseFocus } from './viz/zoom.js';
 
 const STRIDE = 5; // 每顆粒子輸出：x, y, depth(0 遠～1 近), scale, alpha
 const TRANS_MS = 2000, STAGGER = 0.38;
@@ -36,6 +36,10 @@ export class Galaxy {
     this.drag = null; this.hover = null; this.mouse = null;
     // 縮放與平移（見 viz/zoom.js）：z＝目前狀態；zAnim＝按鈕／重設的動畫目標；ptrs＝按在畫布上的手指（雙指縮放用）
     this.z = { ...Z0 }; this.zAnim = null; this.ptrs = new Map(); this.pinch = null;
+    // 下鑽（點產業／群組放大，只看那一組）：focus＝{ mode, key, label, kind: 'camera'|'morph', kF, z1, ready }
+    // 網址 &focus= 要等資料到了才能進去，先記在 pendingFocus
+    this.focus = null; this.fdv = 0; this.fdAnim = null; this.camAnim = null; this.fmask = null;
+    this.pendingFocus = parseFocus(q.get('focus')); this.pendingSince = performance.now();
     this.pts = []; this.cur = new Float32Array(0); this.trans = null; this.order = [];
     this.cv.galaxy = this; // 方便在 console 除錯
     this.resize();
@@ -52,7 +56,7 @@ export class Galaxy {
     const w0 = this.w, h0 = this.h;
     this.w = this.cv.clientWidth; this.h = this.cv.clientHeight; this.dpr = dpr;
     // 畫面大小變了（例如進出全螢幕）：維持倍率，看的位置照比例換算
-    if (w0 && h0 && this.w && this.h && this.z) this.z = clampView({ k: this.z.k, ox: this.z.ox * this.w / w0, oy: this.z.oy * this.h / h0 }, this.w, this.h);
+    if (w0 && h0 && this.w && this.h && this.z) this.z = clampView({ k: this.z.k, ox: this.z.ox * this.w / w0, oy: this.z.oy * this.h / h0 }, this.w, this.h, this.zmax);
     this.placeZoom?.();
     this.cv.width = Math.round(this.w * dpr); this.cv.height = Math.round(this.h * dpr);
   }
@@ -94,6 +98,9 @@ export class Galaxy {
     this.fnames = r.names;
     this.build(r.stocks, r.industries, { names: r.names, kind: f.kind });
     this.syncUI(); this.renderIndPanel();
+    if (this.focus) { // 篩選或資料變了：下鑽的那一組還在就重算成員，不在了就離開
+      if (this.mode.focusTarget?.(this.focus.key)) this.fmask = this.focusMask(this.focus.key); else this.clearFocus();
+    }
   }
 
   setFilter(f) {
@@ -169,6 +176,8 @@ export class Galaxy {
     this.autoAt = performance.now();
     if (i === this.mi) return;
     const from = this.mode;
+    if (this.focus) this.clearFocus(); // 下鑽是各模式自己的分組，換模式就離開
+    this.pendingFocus = null;
     this.mi = i; store.set('galaxy.mode', this.mode.id);
     this.resetZoom(); // 換模式（含輪播）時回到 1 倍：各模式的版面不同，放大的位置沒有意義
     if (this.pts.length) {
@@ -228,6 +237,12 @@ export class Galaxy {
       else if (e.key === '-' || e.key === '_') this.zoomBy(1 / 1.5);
       else if (e.key === '0') this.resetZoom();
     });
+    // Esc：下鑽中先回到全景（攔在 app.js 的 Esc＝離開全螢幕之前；產業選單開著時讓選單先關）
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || this.paused || !this.focus || (this.indEl && !this.indEl.hidden)) return;
+      e.stopPropagation(); this.exitFocus();
+    }, true);
+    this.bindCrumb();
     this.syncUI();
   }
 
@@ -267,17 +282,22 @@ export class Galaxy {
 
   // 倍率顯示、按鈕能不能按、提示文字、游標（每幀呼叫，沒變就不動 DOM）
   syncZoomUI() {
-    const k = this.z.k, zoomed = k > 1.001, rot = this.mode.rotate;
+    const F = this.focus, k = this.z.k, zoomed = k > 1.001, rot = this.mode.rotate;
+    // 顯示的倍率以「這一層」為準：下鑽完成時是 1.0×，往外縮回全景的途中小於 1
+    const shown = !F ? k : F.kind === 'camera' ? k / F.kF : Math.exp(toDepth(this.fdv, k));
     const touch = window.matchMedia?.('(pointer: coarse)').matches;
-    const key = `${k.toFixed(1)}|${zoomed}|${rot}|${touch}`;
+    const key = `${shown.toFixed(1)}|${zoomed}|${rot}|${touch}|${F?.key}|${this.mode.id}`;
     if (key === this.zoomKey || !this.zoomEl) return;
     this.zoomKey = key;
-    this.zoomK.textContent = k.toFixed(1) + '×';
-    this.zoomK.classList.toggle('on', zoomed);
-    this.zoomOut.disabled = k <= ZMIN + 1e-3; this.zoomIn.disabled = k >= ZMAX - 1e-3;
+    this.zoomK.textContent = shown.toFixed(1) + '×';
+    this.zoomK.classList.toggle('on', zoomed || !!F);
+    this.zoomOut.disabled = !F && k <= ZMIN + 1e-3; this.zoomIn.disabled = k >= this.zmax - 1e-3;
     const pan = rot ? (touch ? '單指旋轉 · 雙指平移' : 'Shift／右鍵拖曳平移') : (zoomed ? '拖曳平移' : '放大後可拖曳平移');
-    this.zoomHint.textContent = `${touch ? '雙指縮放' : '滾輪／雙指縮放'} · ${pan} · 雙擊空白處重設`;
-    this.cv.style.cursor = rot ? '' : zoomed ? 'grab' : 'crosshair';
+    const noun = this.mode.groupNoun;
+    this.zoomHint.textContent = F ? `${touch ? '雙指' : '滾輪'}縮回全景 · ${pan} · Esc／雙擊空白處返回`
+      : `${noun ? `點${noun}放大 · ` : ''}${touch ? '雙指縮放' : '滾輪／雙指縮放'} · ${pan} · 雙擊空白處重設`;
+    this.baseCursor = rot ? '' : zoomed ? 'grab' : 'crosshair';
+    this.cv.style.cursor = this.baseCursor;
     // 放大時整塊畫布都拿來拖曳，手機上不讓頁面跟著捲動；沒放大時保留上下捲動頁面
     this.cv.style.touchAction = zoomed ? 'none' : 'pan-y';
   }
@@ -290,16 +310,148 @@ export class Galaxy {
   }
 
   // 按鈕、鍵盤：以畫面中央為中心，平滑縮放
-  zoomBy(f) { const k = (this.zAnim?.k ?? this.z.k) * f; this.zAnim = { k: Math.min(ZMAX, Math.max(ZMIN, k)), sx: this.w / 2, sy: this.h / 2 }; }
-  resetZoom() { if (this.z.k > 1.0001 || this.z.ox || this.z.oy || this.zAnim) this.zAnim = { k: 1, sx: this.w / 2, sy: this.h / 2 }; }
+  zoomBy(f) {
+    if (this.focus?.kind === 'morph') return this.depthBy(Math.log(f), this.w / 2, this.h / 2);
+    if (this.focus) this.focus.ready = true;
+    const k = (this.zAnim?.k ?? this.z.k) * f; this.zAnim = { k: Math.min(this.zmax, Math.max(ZMIN, k)), sx: this.w / 2, sy: this.h / 2 };
+  }
+  // 重設：下鑽中回到「這一層的 1 倍」，否則回到全景
+  resetZoom() {
+    const F = this.focus;
+    if (F?.kind === 'camera') { this.zAnim = { to: F.z1 }; return; }
+    if (F?.kind === 'morph') { this.fdAnim = { to: 1 }; }
+    if (this.z.k > 1.0001 || this.z.ox || this.z.oy || this.zAnim) this.zAnim = { k: 1, sx: this.w / 2, sy: this.h / 2 };
+  }
   // 依經過時間（不是幀數）趨近目標，電腦慢、幀數低時一樣約 0.4 秒到位
   stepZoom(t) {
     const a = this.zAnim; if (!a) return;
     const dt = Math.min(200, Math.max(0, t - (a.t ?? t - 16))); a.t = t;
-    const lk = Math.log(this.z.k), lt = Math.log(a.k), next = Math.exp(lk + (lt - lk) * (1 - Math.exp(-dt / 80)));
+    const step = 1 - Math.exp(-dt / (a.to ? 140 : 80));
+    if (a.to) { // 直接移到指定的倍率與位置（下鑽、回到這一層的 1 倍）
+      const T = a.to, lk = Math.log(this.z.k), lt = Math.log(T.k);
+      const z = { k: Math.exp(lk + (lt - lk) * step), ox: lerp(this.z.ox, T.ox, step), oy: lerp(this.z.oy, T.oy, step) };
+      const done = Math.abs(lt - Math.log(z.k)) < 0.004 && Math.abs(z.ox - T.ox) < 0.5 && Math.abs(z.oy - T.oy) < 0.5;
+      this.z = done ? { ...T } : z;
+      if (done) this.zAnim = null;
+      return;
+    }
+    const lk = Math.log(this.z.k), lt = Math.log(a.k), next = Math.exp(lk + (lt - lk) * step);
     const done = Math.abs(lt - Math.log(next)) < 0.004;
-    this.z = zoomAt(this.z, a.sx, a.sy, done ? a.k : next, this.w, this.h);
+    this.z = zoomAt(this.z, a.sx, a.sy, done ? a.k : next, this.w, this.h, this.zmax);
     if (done) { this.zAnim = null; if (a.k === 1) this.z = { ...Z0 }; }
+  }
+
+  // ---------- 下鑽（點產業／群組放大，只看那一組）----------
+  // 模式要提供：groupNoun（提示用的名稱）、focusRoot（麵包屑第一層）、pickGroup(虛擬座標滑鼠, V) → { key }、
+  // focusTarget(key) → { kind: 'camera', key, label, c: 世界座標中心, r: 半徑 } 或 { kind: 'morph', key, label }、focusMember(i, key)
+  get zmax() { return this.focus?.kind === 'camera' ? Math.max(ZMAX, this.focus.kF * 4) : ZMAX; }
+  get fd() { const F = this.focus; return !F ? 0 : F.kind === 'camera' ? cameraDepth(this.z.k, F.kF) : this.fdv; }
+  focusMask(key) { const m = this.mode; return Uint8Array.from(this.pts, (_, i) => (m.focusMember(i, key) ? 1 : 0)); }
+
+  enterFocus(key, { instant = false } = {}) {
+    const m = this.mode, t = m.focusTarget?.(key);
+    if (!t) return false;
+    const F = this.focus = { mode: m.id, key: String(t.key ?? key), label: t.label ?? String(key), root: m.focusRoot ?? '全部', kind: t.kind, ready: false };
+    this.fmask = this.focusMask(F.key);
+    this.zAnim = null; this.fdAnim = null; this.camAnim = null;
+    if (t.kind === 'camera') {
+      // 鏡頭轉到這一組（正對畫面中央）並放大到 kF：kF 讓這一組大約佔畫面短邊的 72%
+      const a = faceAngles(t.c), dist = Math.hypot(...t.c), f = 3.2 / Math.max(0.6, 3.2 - dist);
+      F.kF = clamp(0.36 / (0.34 * Math.max(0.03, t.r) * f), 1.6, 6);
+      F.z1 = clampView({ k: F.kF, ox: (this.w / 2) * (F.kF - 1), oy: (this.h / 2 + 4) * F.kF - this.h / 2 }, this.w, this.h, this.zmax);
+      let yaw1 = a.yaw; while (yaw1 - this.yaw > Math.PI) yaw1 -= 2 * Math.PI; while (yaw1 - this.yaw < -Math.PI) yaw1 += 2 * Math.PI;
+      if (instant) { this.yaw = yaw1; this.pitch = a.pitch; this.z = { ...F.z1 }; F.ready = true; }
+      else { this.camAnim = { yaw0: this.yaw, pitch0: this.pitch, yaw1, pitch1: a.pitch, t0: performance.now(), dur: 900 }; this.zAnim = { to: F.z1 }; }
+    } else {
+      this.z = { ...Z0 };
+      if (instant) { this.fdv = 1; F.ready = true; } else { this.fdv = 0; this.fdAnim = { to: 1 }; }
+    }
+    this.setUrl({ viz: m.id, focus: F.key });
+    this.zoomKey = null;
+    return true;
+  }
+
+  // 平滑回到全景；縮到底時 stepFocus 會呼叫 clearFocus
+  exitFocus() {
+    const F = this.focus; if (!F) return;
+    F.ready = true; F.leaving = true; this.camAnim = null;
+    if (F.kind === 'camera') this.zAnim = { to: { ...Z0 } };
+    else { this.fdAnim = { to: 0 }; if (this.z.k > 1.0001) this.zAnim = { to: { ...Z0 } }; }
+  }
+
+  clearFocus() {
+    this.focus = null; this.fmask = null; this.fdv = 0; this.fdAnim = null; this.camAnim = null;
+    if (this.zAnim?.to) this.zAnim = null;
+    if (this.z.k <= 1.03) this.z = { ...Z0 };
+    this.setUrl({ focus: null });
+    this.zoomKey = null;
+  }
+
+  // 輪動圖：滾輪／按鈕在「變形程度＋倍率」這條連續刻度上移動（見 zoom.js 的 toDepth）
+  depthBy(dl, sx, sy) {
+    const F = this.focus; if (!F) return;
+    F.ready = true; this.fdAnim = null;
+    const r = fromDepth(toDepth(this.fdv, this.z.k) + dl, this.zmax);
+    this.fdv = r.fd;
+    this.z = r.k > 1.0001 ? zoomAt(this.z, sx, sy, r.k, this.w, this.h, this.zmax) : { ...Z0 };
+  }
+
+  stepFocus(t) {
+    // 網址帶的 &focus=：資料（含歷史資料）到了才進得去；20 秒還進不去就放棄
+    if (this.pendingFocus && this.pts.length && !this.trans) {
+      if (this.enterFocus(this.pendingFocus, { instant: true })) this.pendingFocus = null;
+      else if (t - this.pendingSince > 20000) { this.pendingFocus = null; this.setUrl({ focus: null }); }
+    }
+    const F = this.focus; if (!F) return;
+    if (this.fmask?.length !== this.pts.length) this.fmask = this.focusMask(F.key);
+    const c = this.camAnim;
+    if (c) {
+      const e = easeInOut(clamp((t - c.t0) / c.dur, 0, 1));
+      this.yaw = lerp(c.yaw0, c.yaw1, e); this.pitch = lerp(c.pitch0, c.pitch1, e);
+      if (e >= 1) this.camAnim = null;
+    }
+    const a = this.fdAnim;
+    if (a) {
+      const dt = Math.min(200, Math.max(0, t - (a.t ?? t - 16))); a.t = t;
+      this.fdv += (a.to - this.fdv) * (1 - Math.exp(-dt / 150));
+      if (Math.abs(a.to - this.fdv) < 0.004) { this.fdv = a.to; this.fdAnim = null; }
+    }
+    if (!F.ready && !this.camAnim && !this.zAnim && !this.fdAnim) F.ready = true;
+    // 縮回全景（倍率回到 1、或輪動圖倒著變形完）就離開下鑽
+    if (F.ready && !this.zAnim && !this.fdAnim && this.fd <= 0.01) this.clearFocus();
+  }
+
+  // 網址參數同步（其他參數照舊）；value 是 null 就拿掉
+  setUrl(obj) {
+    try {
+      const u = new URL(location.href);
+      for (const [k, v] of Object.entries(obj)) if (v == null || v === '') u.searchParams.delete(k); else u.searchParams.set(k, v);
+      history.replaceState(history.state, '', u);
+    } catch {}
+  }
+
+  // 麵包屑：「全部類股 › 半導體業　← 返回」，放在畫面左上角
+  bindCrumb() {
+    const el = this.crumbEl = document.createElement('div');
+    el.className = 'g-crumb'; el.hidden = true;
+    el.innerHTML = '<button type="button" class="gc-root" title="回到全景（Esc）"></button><span class="gc-sep">›</span><b class="gc-cur"></b><button type="button" class="gc-back" title="回到全景（Esc 或雙擊空白處）">← 返回</button>';
+    el.addEventListener('click', (e) => { if (e.target.closest('button')) this.exitFocus(); });
+    el.addEventListener('dblclick', (e) => e.stopPropagation());
+    this.cv.parentElement.append(el);
+  }
+
+  syncCrumb(fd) {
+    const el = this.crumbEl; if (!el) return;
+    const F = this.focus;
+    if (!F) { if (!el.hidden) el.hidden = true; return; }
+    const key = F.root + '|' + F.label;
+    if (el.dataset.key !== key) {
+      el.dataset.key = key;
+      el.querySelector('.gc-root').textContent = F.root;
+      el.querySelector('.gc-cur').textContent = F.label;
+    }
+    el.hidden = false;
+    el.style.opacity = (0.3 + 0.7 * fd).toFixed(2);
   }
 
   // ---------- 產業選擇器 ----------
@@ -358,7 +510,8 @@ export class Galaxy {
     const at = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     const pinchStart = () => {
       const [a, b] = [...this.ptrs.values()];
-      this.pinch = { z0: { ...this.z }, m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, d0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)) };
+      this.pinch = { z0: { ...this.z }, m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, d0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), depth0: toDepth(this.fdv, this.z.k) };
+      if (this.focus) { this.focus.ready = true; this.camAnim = null; this.fdAnim = null; }
       if (this.drag) this.drag.moved = true; // 兩指放下就不算點擊
       this.zAnim = null;
     };
@@ -379,12 +532,17 @@ export class Galaxy {
       if (this.pinch && this.ptrs.size >= 2) {
         const [a, b] = [...this.ptrs.values()];
         const m1 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, d = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
-        this.z = pinchView(this.pinch.z0, this.pinch.m0, m1, d / this.pinch.d0, this.w, this.h);
+        const P = this.pinch, ratio = d / P.d0;
+        if (this.focus?.kind === 'morph') { // 輪動圖下鑽：先縮倍率，再倒著變形回全景（同滾輪）
+          const r = fromDepth(P.depth0 + Math.log(ratio), this.zmax);
+          this.fdv = r.fd;
+          this.z = r.k > 1.0001 ? pinchView(P.z0.k > 1.0001 ? P.z0 : Z0, P.m0, m1, r.k / Math.max(1, P.z0.k), this.w, this.h, this.zmax) : { ...Z0 };
+        } else this.z = pinchView(P.z0, P.m0, m1, ratio, this.w, this.h, this.zmax);
       } else if (this.drag) {
         const dx = p.x - this.drag.x, dy = p.y - this.drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 3) this.drag.moved = true;
         if (this.drag.pan) {
-          if (this.drag.moved) { this.z = panBy(this.drag.z0, dx, dy, this.w, this.h); this.zAnim = null; }
+          if (this.drag.moved) { this.z = panBy(this.drag.z0, dx, dy, this.w, this.h, this.zmax); this.zAnim = null; }
         } else if (this.mode.rotate) {
           this.yaw = this.drag.yaw + dx * 0.008;
           this.pitch = clamp(this.drag.pitch - dy * 0.006, -1.2, 1.2);
@@ -400,7 +558,13 @@ export class Galaxy {
         if (this.ptrs.size < 2) { this.pinch = null; this.drag = null; }
         return;
       }
-      if (!cancel && had && this.drag && !this.drag.moved && this.drag.btn === 0 && this.hover) this.onPick(this.hover.id, this.hover.name);
+      if (!cancel && had && this.drag && !this.drag.moved && this.drag.btn === 0) {
+        // 點擊：產業／群組（模式的 pickGroup）就下鑽，否則點的是股票
+        const p = at(e), vm = { x: p.x + this.z.ox, y: p.y + this.z.oy };
+        const g = !this.focus && !this.trans && this.lastV ? this.mode.pickGroup?.(vm, this.lastV) : null;
+        if (g) this.enterFocus(g.key);
+        else if (this.hover) this.onPick(this.hover.id, this.hover.name);
+      }
       this.drag = null; this.zoomKey = null; // 游標樣式還原
     };
     cv.addEventListener('pointerup', (e) => up(e, false));
@@ -412,19 +576,22 @@ export class Galaxy {
     cv.addEventListener('touchstart', (e) => { if (e.touches.length >= 2) e.preventDefault(); }, { passive: false });
     cv.addEventListener('touchmove', block, { passive: false });
     // 雙擊空白處重設（雙擊在股票上照常是點選）
-    cv.addEventListener('dblclick', () => { if (!this.hover) this.resetZoom(); });
+    cv.addEventListener('dblclick', () => { if (this.hover) return; if (this.focus) this.exitFocus(); else this.resetZoom(); });
     // 滾輪／觸控板：以游標為中心縮放。已經是 1 倍還往外縮時不攔，讓頁面照常捲動
     cv.addEventListener('wheel', (e) => {
       if (this.paused || !this.pts.length) return;
       const f = wheelFactor(e, this.h);
-      if (f < 1 && this.z.k <= ZMIN + 1e-3 && !this.zAnim) return;
+      const F = this.focus;
+      if (!F && f < 1 && this.z.k <= ZMIN + 1e-3 && !this.zAnim) return;
       e.preventDefault();
       const p = at(e);
-      const base = this.zAnim ? zoomAt(this.z, this.zAnim.sx, this.zAnim.sy, this.zAnim.k, this.w, this.h) : this.z;
-      this.zAnim = null;
-      this.z = zoomAt(base, p.x, p.y, base.k * f, this.w, this.h);
-      if (this.z.k <= 1.0001) this.z = { ...Z0 };
       this.mouse = p;
+      if (F?.kind === 'morph') return this.depthBy(Math.log(f), p.x, p.y);
+      if (F) { F.ready = true; this.camAnim = null; } // 使用者接手：之後縮回 1 倍就離開下鑽
+      const base = this.zAnim ? (this.zAnim.to ?? zoomAt(this.z, this.zAnim.sx, this.zAnim.sy, this.zAnim.k, this.w, this.h, this.zmax)) : this.z;
+      this.zAnim = null;
+      this.z = zoomAt(base, p.x, p.y, base.k * f, this.w, this.h, this.zmax);
+      if (this.z.k <= 1.0001) this.z = { ...Z0 };
     }, { passive: false });
   }
 
@@ -444,7 +611,8 @@ export class Galaxy {
       return q;
     };
     return { w, h, cx, cy: cyy, S, yaw: this.yaw, pitch: this.pitch, P, portrait: this.h > this.w * 1.05,
-      zoom: k, dot: dotScale(k), sx: ox, sy: oy, sw: this.w, sh: this.h };
+      zoom: k, dot: dotScale(k), sx: ox, sy: oy, sw: this.w, sh: this.h,
+      focus: this.focus ? { key: this.focus.key, fd: this.fd, kind: this.focus.kind } : null };
   }
 
   // 篩選後一檔都沒有：在中間說明原因
@@ -479,12 +647,12 @@ export class Galaxy {
       return;
     }
     const sec = t / 1000;
-    this.stepZoom(t); this.syncZoomUI();
+    this.stepZoom(t); this.stepFocus(t); this.syncZoomUI();
     const { ox, oy } = this.z;
 
     // 自動輪播（滑鼠在星系上或拖曳中時暫停）
     if (this.auto) {
-      if (this.mouse || this.drag || this.pinch) this.autoAt = t;
+      if (this.mouse || this.drag || this.pinch || this.focus || this.pendingFocus) this.autoAt = t; // 下鑽中暫停輪播
       const p = clamp((t - this.autoAt) / AUTO_MS, 0, 1);
       this.autoBtn?.style.setProperty('--p', (p * 100).toFixed(1) + '%');
       if (p >= 1) this.setMode(this.mi + 1, false);
@@ -528,6 +696,9 @@ export class Galaxy {
       cur[o + 3] *= 1 + Math.sin(Math.PI * e) * 0.35; // 飛行途中稍微放大，像流星
     }
     const order = this.order;
+    // 下鑽：不是這一組的股票隨下鑽程度淡出（之後的提示、標籤、疊加層都看這個透明度）
+    const fd = V.focus?.fd ?? 0, fm = this.fmask;
+    if (fd > 0 && fm) for (let i = 0; i < n; i++) if (!fm[i]) cur[i * STRIDE + 4] *= 1 - fd;
     order.sort((a, b) => cur[a * STRIDE + 2] - cur[b * STRIDE + 2]); // 由遠到近
 
     // 粒子
@@ -556,7 +727,7 @@ export class Galaxy {
     if (!this.trans) {
       ctx.font = '10px "PingFang TC", sans-serif'; ctx.textAlign = 'left'; ctx.lineWidth = 1;
       // 放大後：可標的檔數跟著倍率增加，從成交值大的開始，只標看得到的（放不下的照樣略過）
-      const lim = labelLimit(mode.stockLabels ?? 10, V.zoom), zoomed = V.zoom >= 1.05;
+      const lim = labelLimit(mode.stockLabels ?? 10, V.zoom), zoomed = V.zoom >= 1.05 || fd > 0.3;
       let shown = 0;
       for (const i of zoomed ? this.byValue : this.labels.slice(0, lim)) {
         if (shown >= lim) break;
@@ -593,6 +764,10 @@ export class Galaxy {
       tip.style.top = (exy > this.h - 90 ? exy - 74 : exy + (ex.r ?? 0) + 10) + 'px';
       tip.innerHTML = ex.html;
     }
+    const cursor = ex?.click ? 'pointer' : this.baseCursor ?? '';
+    if (this.cv.style.cursor !== cursor && !this.drag) this.cv.style.cursor = cursor;
+    this.lastV = V;
+    this.syncCrumb(fd);
 
     // 滑鼠提示
     this.hover = near !== null ? this.pts[near] : null;

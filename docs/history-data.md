@@ -66,6 +66,7 @@ const h = await fetch(isStatic ? 'data/history.json' : '/api/history').then((r) 
   liquidCount,                     // 流動股檔數
   returns: { dates: [...60], unit: '0.01%', series: { '2330': [123, -45, ...], ... } },
   industries: [...],
+  stockRrg: { dates: [...], data: { id: [x, y, ...] } },
   corr: { n, eigen, clusters: [...], nodes: [...], outliers: [...] }
 }
 ```
@@ -116,6 +117,18 @@ const h = await fetch(isStatic ? 'data/history.json' : '/api/history').then((r) 
 5. 兩者最後各做 3 日 EMA 平滑，讓軌跡不要太抖。
 
 參數：`rsWindow = 14`、`rsMomLag = 1`、`rsSmooth = 3`、`trailDays = 10`。數值大約落在 97～103，100 是和大盤一樣。
+
+### `stockRrg`：個股 RRG（輪動圖點進某個類股時用）
+
+近 20 日平均成交值至少 `stockRrgMinValue`（1000 萬元）的股票，每檔算一組和產業完全相同的 JdK RS-Ratio／RS-Momentum。個股指數＝每天的報酬連乘（沒有成交的日子當作 0%）。
+
+```json
+"stockRrg": { "dates": ["2026-11-20", …, "2026-12-03"], "data": { "2330": [100.21, 99.87, …, 100.44, 99.54] } }
+```
+
+- `dates`：最近 `trailDays`（10）個交易日，舊到新。
+- `data[id]`：`[x, y, x, y, …]` 交錯排列，對齊 `dates`；算不出來的是 `null`。最後一組就是今天的位置，前面是軌跡。今天算不出來的股票不列。
+- 2026-12-03 的資料約 1,000 檔，讓 `history.json` 大約多 140 KB。
 
 ### `corr`：相關性、3D 座標、分群、脫隊股
 
@@ -171,6 +184,7 @@ const h = await fetch(isStatic ? 'data/history.json' : '/api/history').then((r) 
 | `liquidMinDays` | 54 | 流動股：60 天至少幾天有成交 |
 | `volRatioDays` | 20 | 量比的平均天數 |
 | `rsWindow`, `rsMomLag`, `rsSmooth`, `trailDays` | 14, 1, 3, 10 | RRG |
+| `stockRrgMinValue` | 1e7 | 個股 RRG：近 20 日平均成交值門檻（元） |
 | `topCorr` | 5 | 每檔列幾個最相關的 |
 | `clusters` | 20 | k-means 的 k |
 | `outlierZ`, `outlierClusterMove`, `outlierMinCluster` | 2, 0.5, 5 | 脫隊股條件 |
