@@ -2,6 +2,7 @@
 // 每個產業畫最近 10 天的軌跡，終點圓圈大小＝今天成交值；個股粒子聚在所屬產業的終點旁邊。
 // 資料來自 history.js（/api/history 或靜態版 data/history.json），還沒好時顯示「歷史資料準備中」。
 import { getHistory, historyError } from './history.js';
+import { labelLimit } from './zoom.js';
 import { clamp, lerp, signed, shortInd, rgba, TAU } from './util.js';
 
 // 象限：底色、文字、說明（台股習慣紅強綠弱）
@@ -13,6 +14,7 @@ const QUAD = {
 };
 const quadOf = (x, y) => (x >= 100 ? (y >= 100 ? 'leading' : 'weakening') : (y >= 100 ? 'improving' : 'lagging'));
 const MONO = '"JetBrains Mono", "SF Mono", Menlo, monospace';
+const STOCK_TRAILS = 12; // 下鑽時只有成交值前幾大的成分股畫軌跡（放大後跟著變多），其他只留圓點，不然一百多條線糊成一團
 const TRAILS = 12; // 成交值前幾大產業畫完整軌跡，其餘只畫最後幾天的淡線（滑鼠移上去才畫完整）
 
 export class RrgMode {
@@ -71,7 +73,7 @@ export class RrgMode {
 
   layout(V) {
     const narrow = V.w < 640;
-    const x0 = narrow ? 34 : 40, x1 = V.w - (narrow ? 10 : 16), y0 = 26, y1 = V.h - 40;
+    const x0 = narrow ? 34 : 40, x1 = V.w - (narrow ? 10 : 16), y0 = 26, y1 = V.h - (narrow ? 40 : 68); // 底部留兩行給圖例、縮放按鈕和操作提示，刻度才不會被壓到
     let [ex, ey] = this.ext ?? [2, 2];
     const fi = this.fd > 0 ? this.focusInfo() : null;
     if (fi) { const e = this.ease(); ex = lerp(ex, fi.ext[0], e); ey = lerp(ey, fi.ext[1], e); } // 座標範圍跟著下鑽程度換成成分股的範圍
@@ -193,15 +195,18 @@ export class RrgMode {
         ctx.fillText(tr[0].date.slice(5), px[0], py[0] - 6);
       }
     }
-    if (fi) this.drawStockTrails(ctx, L, fi);
+    if (fi) this.drawStockTrails(ctx, L, fi, V);
     ctx.restore();
   }
 
-  // 下鑽：成分股各自最近 10 天的軌跡（由淡到亮＝舊到新），滑鼠所指的那檔加粗
-  drawStockTrails(ctx, L, fi) {
+  // 下鑽：成交值前幾大的成分股畫最近 10 天的軌跡（由淡到亮＝舊到新），滑鼠所指的那檔一定畫、加粗
+  drawStockTrails(ctx, L, fi, V) {
     const fd = this.fd, pts = this.pts;
     const H = this.hotShown;
-    for (const i of [...fi.mem.filter((i) => i !== H), ...fi.mem.filter((i) => i === H)]) {
+    const lim = labelLimit(STOCK_TRAILS, V?.zoom ?? 1);
+    const show = fi.mem.slice().sort((a, b) => (pts[b].value || 0) - (pts[a].value || 0)).slice(0, lim);
+    if (H >= 0 && fi.mem.includes(H) && !show.includes(H)) show.push(H);
+    for (const i of [...show.filter((i) => i !== H), ...show.filter((i) => i === H)]) {
       const xy = this.srr[pts[i].id], hot = i === H;
       const P = [];
       for (let k = 0; k < xy.length; k += 2) if (xy[k] != null && xy[k + 1] != null) P.push([L.X(xy[k]), L.Y(xy[k + 1]), k / 2]);
@@ -210,7 +215,7 @@ export class RrgMode {
       ctx.lineWidth = hot ? 2.2 : 1;
       for (let j = 1; j < P.length; j++) {
         const k = j / (P.length - 1);
-        ctx.strokeStyle = rgba(hot ? [62, 232, 255] : Q.rgb, ((hot ? 1 : H >= 0 ? 0.18 : 0.32) * fd * (0.08 + 0.92 * k)).toFixed(3)); // 指著某檔時其他軌跡更淡
+        ctx.strokeStyle = rgba(hot ? [62, 232, 255] : Q.rgb, ((hot ? 1 : H >= 0 ? 0.22 : 0.5) * fd * (0.08 + 0.92 * k)).toFixed(3)); // 指著某檔時其他軌跡更淡
         ctx.beginPath(); ctx.moveTo(P[j - 1][0], P[j - 1][1]); ctx.lineTo(P[j][0], P[j][1]); ctx.stroke();
       }
       if (hot) { // 起點日期
@@ -281,7 +286,7 @@ export class RrgMode {
     ctx.globalAlpha = a;
     ctx.font = `10px ${MONO}`; ctx.fillStyle = '#6f86a3'; ctx.textAlign = 'center';
     const tr0 = this.inds[0].trail;
-    const sub = !(fi && fd > 0.5) ? '' : L.narrow ? ` · ${fi.mem.length} 檔` : ` · ${fi.d.name} 成分股 ${fi.mem.length} 檔（淡色圈與軌跡＝類股本身）`;
+    const sub = !(fi && fd > 0.5) ? '' : L.narrow ? ` · ${fi.mem.length} 檔` : ` · ${fi.d.name} 成分股 ${fi.mem.length} 檔（軌跡只畫成交值前 ${Math.min(fi.mem.length, labelLimit(STOCK_TRAILS, V.zoom ?? 1))} 大，放大會變多、滑鼠指到的一定畫；淡色圈＝類股本身）`;
     ctx.fillText(`軌跡 ${tr0[0].date} → ${h.asOf ?? tr0[tr0.length - 1].date}${sub}`, (L.x0 + L.x1) / 2, L.y0 - 10);
     ctx.restore();
   }
