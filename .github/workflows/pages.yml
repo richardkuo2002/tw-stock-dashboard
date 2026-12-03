@@ -3,6 +3,9 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  # PR 上只跑 build（檢查資料抓得到、建置成功），不部署
+  pull_request:
+    branches: [main]
   workflow_dispatch:
   schedule:
     # 週一到週五，台灣時間 15:30（三大法人公布後）與 18:30（補齊較晚的資料）

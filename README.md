@@ -25,6 +25,24 @@ node server.mjs
 - `.env`（選填）：`FINMIND_TOKEN=...`。FinMind 免費註冊就能拿到，可以提高每小時的請求上限。
 - 快取放在 `data/cache/`，資料過期才會重抓；抓取失敗時會沿用舊資料。
 
+## 部署到 GitHub Pages
+
+GitHub Pages 只能放靜態檔，所以由 GitHub Actions 定時抓資料、產生 JSON，再連同前端一起發佈。網址：<https://richardkuo2002.github.io/tw-stock-dashboard/>
+
+```bash
+node scripts/build-static.mjs   # 本機產生 dist/，可以用任何靜態伺服器打開
+```
+
+- 輸出 `dist/`：`public/` 全部檔案、`data/snapshot.json`、`data/stock/<代號>.json`、`data/meta.json`。`dist/index.html` 會注入 `<meta name="tw-deck-mode" content="static">`，前端看到這個標記就改讀相對路徑的 `data/…`，不呼叫 `/api`。本機 `node server.mjs` 不受影響。
+- 個股 K 線只預先產生「自選股 + 成交值前 N 大」。FinMind 免費額度有限（每檔要打 2 次 API），預設沒有 token 時 N＝100，有 token 時 N＝250，可以用環境變數 `STOCK_TOP_N` 調整。點到沒有預先產生的個股時，K 線標題會顯示提示。
+- 加權指數與全市場行情都抓不到時，建置會失敗，Pages 會保留上一版，不會發佈空白頁面；個別個股抓失敗只會跳過。
+- Workflow：`.github/workflows/pages.yml`
+  - 觸發：push 到 `main`、手動執行（Actions 頁面的 Run workflow）、週一到週五台灣時間 15:30 與 18:30 排程（GitHub 排程常會延遲幾分鐘到幾十分鐘）。PR 只跑 build 不部署。
+  - 部署只在 `main` 上執行；其他分支手動執行時只會建置。
+  - 選填：在 repo 的 Settings → Secrets and variables → Actions 新增 `FINMIND_TOKEN`。
+  - 用 `actions/cache` 保留上次的 `data/cache/`，某個來源暫時抓不到時會沿用舊資料。
+- Repo 的 Settings → Pages → Source 要設成「GitHub Actions」（已設定）。
+
 ## 限制
 
 - 這是盤後資料（日線），不是盤中即時報價。盤中即時報價要接券商 API（例如永豐 Shioaji）。
