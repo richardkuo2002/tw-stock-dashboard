@@ -131,12 +131,13 @@ export class ClusterMode {
     ctx.save(); ctx.globalAlpha = a;
     const msg = this.status();
     if (msg) {
+      const mx = V.sx + V.sw / 2, my = V.sy + V.sh / 2; // 畫面中央（放大時也一樣）
       ctx.font = '600 13px "PingFang TC", sans-serif'; ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(4,6,11,.7)'; const w = ctx.measureText(msg).width + 24; ctx.fillRect(V.cx - w / 2, V.cy - 14, w, 26);
-      ctx.fillStyle = '#dbe7f7'; ctx.fillText(msg, V.cx, V.cy + 4); ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(4,6,11,.7)'; const w = ctx.measureText(msg).width + 24; ctx.fillRect(mx - w / 2, my - 14, w, 26);
+      ctx.fillStyle = '#dbe7f7'; ctx.fillText(msg, mx, my + 4); ctx.textAlign = 'left';
       ctx.restore(); return;
     }
-    const small = V.w < 560;
+    const small = V.sw < 560;
     // 脫隊股標籤（最優先）
     ctx.font = `600 ${small ? 10 : 11}px "PingFang TC", sans-serif`;
     for (const x of this.outs) {
@@ -147,7 +148,7 @@ export class ClusterMode {
       // 依序試右上、右下、左上、左下、更上、更下，找不和其他標籤重疊的位置；都不行就用第一個
       let lx, ly, first;
       for (const [dx, dy] of [[14, -32], [14, 4], [-14, -32], [-14, 4], [14, -66], [14, 38]]) {
-        const tx = clamp(dx > 0 ? sx + dx : sx + dx - w, 4, V.w - w - 4), ty = clamp(sy + dy, 4, V.h - 34);
+        const tx = clamp(dx > 0 ? sx + dx : sx + dx - w, V.sx + 4, V.sx + V.sw - w - 4), ty = clamp(sy + dy, V.sy + 4, V.sy + V.sh - 34);
         first ??= [tx, ty];
         if (free(tx, ty + 15, w, 32)) { lx = tx; ly = ty; break; }
       }
@@ -159,7 +160,7 @@ export class ClusterMode {
     }
     // 分群名稱（大群優先，背面的不標）
     ctx.font = `600 ${small ? 9.5 : 10.5}px "PingFang TC", sans-serif`;
-    const maxTags = small ? 8 : 14;
+    const maxTags = Math.round((small ? 8 : 14) * Math.min(3, V.zoom)); // 放大後可以多標幾群
     let shown = 0;
     for (const g of this.groups) {
       if (shown >= maxTags) break;
@@ -188,7 +189,7 @@ export class ClusterMode {
     let w = Math.max(ctx.measureText(head).width, ctx.measureText(sub).width * 0.92);
     for (const l of lines) w = Math.max(w, ctx.measureText(`${l[0]}  ${l[1]}  ${l[2]}`).width);
     w += 16;
-    const H = 8 + lh * (2 + Math.max(1, lines.length)) + 2, x0 = V.w - w - 8, y0 = 8;
+    const H = 8 + lh * (2 + Math.max(1, lines.length)) + 2, x0 = V.sx + V.sw - w - 8, y0 = V.sy + 8; // 固定在畫面右上角
     ctx.fillStyle = 'rgba(4,6,11,.78)'; ctx.fillRect(x0, y0, w, H);
     ctx.strokeStyle = `rgba(${HOT},.45)`; ctx.lineWidth = 1; ctx.strokeRect(x0 + .5, y0 + .5, w - 1, H - 1);
     let y = y0 + 4 + fs;
