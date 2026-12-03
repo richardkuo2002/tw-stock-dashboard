@@ -63,3 +63,40 @@ test('名稱門檻：沒放大照模式原本的數量，放大後跟著面積�
   assert.equal(dotScale(1), 1);
   assert.ok(dotScale(8) > 1.5 && dotScale(8) < 2.2);
 });
+
+import { cameraDepth, toDepth, fromDepth, faceAngles, MORPH } from '../public/viz/zoom.js';
+
+test('下鑽（立體模式）：下鑽程度由倍率決定，縮回 1 倍＝回到全景、下鑽倍率＝完成', () => {
+  assert.equal(cameraDepth(1, 3), 0);
+  assert.equal(cameraDepth(3, 3), 1);
+  assert.equal(cameraDepth(6, 3), 1, '下鑽後再放大還是 1');
+  const mid = cameraDepth(Math.sqrt(3), 3);
+  assert.ok(Math.abs(mid - 0.5) < 1e-9, '對數刻度的一半');
+});
+
+test('下鑽（輪動圖）：變形程度與倍率接成一條連續的刻度，往外縮先縮倍率再倒著變形', () => {
+  // 從下鑽完成、放大 2 倍開始，一直往外滾
+  let d = toDepth(1, 2), prev = Infinity;
+  const seen = [];
+  for (let s = 0; s < 40; s++) {
+    d += Math.log(0.9);
+    const r = fromDepth(d);
+    const scale = r.fd < 1 ? Math.exp((r.fd - 1) * Math.log(MORPH)) : r.k; // 連續的「整體倍率」
+    assert.ok(scale <= prev + 1e-12, '單調縮小、不會跳');
+    prev = scale; seen.push(r);
+  }
+  assert.ok(seen.some((r) => r.fd === 1 && r.k > 1), '先縮倍率');
+  assert.ok(seen.some((r) => r.fd < 1 && r.fd > 0 && r.k === 1), '再倒著變形');
+  assert.equal(seen.at(-1).fd, 0, '最後回到全景');
+  assert.deepEqual(fromDepth(toDepth(0.4, 1)), { fd: 0.4, k: 1 });
+});
+
+test('下鑽鏡頭角度：轉完後中心點在畫面正中央、朝向觀看者', () => {
+  for (const c of [[0.5, 0.3, -0.2], [-0.7, -0.1, 0.6], [0.1, 0.5, 0.6]]) {
+    const { yaw, pitch } = faceAngles(c);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const x1 = c[0] * cy - c[2] * sy, z1 = c[0] * sy + c[2] * cy, y2 = c[1] * cp - z1 * sp, z2 = c[1] * sp + z1 * cp;
+    assert.ok(Math.abs(x1) < 1e-9 && Math.abs(y2) < 1e-9 && z2 < 0, JSON.stringify({ c, x1, y2, z2 }));
+  }
+  assert.equal(faceAngles([0, 1, 0.01]).pitch, -1.2, '接近頭頂時俯仰角維持在拖曳旋轉同樣的上限');
+});

@@ -14,6 +14,7 @@ export class ClusterMode {
   id = 'cluster'; label = '分群'; title = '連動分群：走勢越像靠越近，閃爍的是今天和同群反方向的脫隊股';
   hint = '越近＝走勢越像（已扣掉大盤） · 閃爍＝今天和同群反方向 · 拖曳旋轉';
   legend = '位置＝60 日連動 · 圈＝分群 · 淡點＝成交太少不分群'; rotate = true; pitch = 0.22; stockLabels = 5;
+  groupNoun = '群組標籤'; focusRoot = '全部分群'; hits = [];
 
   // ctx.names：展示模式的產業篩選；有篩選時 pts 只有選定產業的股票，分群與脫隊股也只算這些
   setData(pts, industries, ctx) {
@@ -90,8 +91,12 @@ export class ClusterMode {
     const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, S * 1.2);
     glow.addColorStop(0, 'rgba(62,232,255,.07)'); glow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, S * 1.2, 0, TAU); ctx.fill();
-    // 分群範圍：淡淡的光暈＋虛線外框（顏色＝群今天平均漲跌）
+    // 分群範圍：淡淡的光暈＋虛線外框（顏色＝群今天平均漲跌）；下鑽時其他群淡出
+    const F = V.focus, fd = F?.fd ?? 0;
     for (const g of this.groups) {
+      const other = F && String(g.id) !== F.key;
+      if (other && fd > 0.99) continue;
+      ctx.globalAlpha = a * (other ? 1 - fd : 1);
       const q = P(g.c[0], g.c[1], g.c[2]);
       const x = q[0], y = q[1], r = g.rad * S * q[3], near = clamp((1 - q[2]) / 2, 0, 1);
       const col = g.todayMean >= 0 ? '255,77,94' : '32,214,138';
@@ -110,8 +115,12 @@ export class ClusterMode {
     if (!this.outs.length) return;
     const out = this.out;
     ctx.save(); ctx.globalAlpha = a;
+    const F = V.focus, fd = F?.fd ?? 0;
     for (const x of this.outs) {
       if (x.i === undefined || !x.g) continue;
+      const other = F && String(x.cluster) !== F.key;
+      if (other && fd > 0.99) continue;
+      ctx.globalAlpha = a * (other ? 1 - fd : 1);
       const o = x.i * 5, sx = out[o], sy = out[o + 1];
       const q = V.P(x.g.c[0], x.g.c[1], x.g.c[2]);
       const blink = 0.5 + 0.5 * Math.sin(sec * 5 + x.i);
@@ -138,10 +147,12 @@ export class ClusterMode {
       ctx.restore(); return;
     }
     const small = V.sw < 560;
-    // 脫隊股標籤（最優先）
+    const F = V.focus, fd = F?.fd ?? 0, inF = (cid) => !F || fd < 0.5 || String(cid) === F.key;
+    this.hits = [];
+    // 脫隊股標籤（最優先）；下鑽時只標這一群的
     ctx.font = `600 ${small ? 10 : 11}px "PingFang TC", sans-serif`;
     for (const x of this.outs) {
-      if (x.i === undefined) continue;
+      if (x.i === undefined || !inF(x.cluster)) continue;
       const o = x.i * 5, sx = this.out[o], sy = this.out[o + 1];
       const l1 = `${x.id} ${x.name}`, l2 = `群 ${signed(x.clusterMean)} 它 ${signed(x.pct)}`;
       const w = Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width) + 10;
@@ -164,26 +175,48 @@ export class ClusterMode {
     let shown = 0;
     for (const g of this.groups) {
       if (shown >= maxTags) break;
-      const q = V.P(g.c[0], g.c[1], g.c[2]); if (q[2] > 0.35) continue;
+      const mine = F && String(g.id) === F.key;
+      if (F && !mine && fd > 0.95) continue;
+      const q = V.P(g.c[0], g.c[1], g.c[2]); if (q[2] > 0.35 && !mine) continue;
       const txt = `${g.tag} ${g.size}檔 ${signed(g.todayMean)}`;
       const w = ctx.measureText(txt).width + 10;
       const y = q[1] - g.rad * V.S * q[3] - 4;
-      if (!free(q[0] - w / 2, y, w)) continue;
+      if (!free(q[0] - w / 2, y, w) && !mine) continue;
       shown++;
+      ctx.globalAlpha = a * (F && !mine ? 1 - fd : 1);
+      if (!F) this.hits.push({ x: q[0] - w / 2, y: y - 8, w, h: 15, key: String(g.id), g });
       ctx.fillStyle = 'rgba(4,6,11,.72)'; ctx.fillRect(q[0] - w / 2, y - 8, w, 15);
       ctx.strokeStyle = g.todayMean >= 0 ? 'rgba(255,77,94,.55)' : 'rgba(32,214,138,.55)'; ctx.strokeRect(q[0] - w / 2 + .5, y - 7.5, w - 1, 14);
       ctx.fillStyle = '#dbe7f7'; ctx.textAlign = 'center'; ctx.fillText(txt, q[0], y + 3.5); ctx.textAlign = 'left';
     }
-    this.drawList(ctx, V, small);
+    ctx.globalAlpha = a;
+    this.drawList(ctx, V, small, F && fd >= 0.5 ? this.byId.get(+F.key) : null);
     ctx.restore();
   }
 
+  // ---------- 下鑽：點群組標籤 ----------
+  hitAt(m) { return m ? this.hits.find((b) => m.x >= b.x - 3 && m.x <= b.x + b.w + 3 && m.y >= b.y - 3 && m.y <= b.y + b.h + 3) : null; }
+  pickGroup(m) { const b = this.hitAt(m); return b ? { key: b.key } : null; }
+  pickExtra(m) {
+    const b = this.hitAt(m); if (!b) return null;
+    const g = b.g, inds = (g.industries ?? []).slice(0, 3).map(([n, c]) => `${shortInd(n)} ${c}`).join('、');
+    return { x: b.x + b.w / 2, y: b.y + b.h, r: 0, click: true,
+      html: `<b>${g.tag}群</b>　${g.size} 檔 · 今天平均 <span style="color:${g.todayMean >= 0 ? '#ff6b7a' : '#3fe0a0'}">${signed(g.todayMean)}</span><br><span class="dim">${inds}${inds ? ' · ' : ''}點一下放大，只看這一群</span>` };
+  }
+  focusMember(i, key) { return this.node?.[i]?.cluster === +key; }
+  focusTarget(key) {
+    const g = this.byId?.get(+key);
+    if (!g || !this.groups.includes(g) || !g.idx.length) return null;
+    return { kind: 'camera', key: String(g.id), label: `${g.tag}群`, c: g.c, r: g.rad * 1.25 };
+  }
+
   // 右上角：脫隊股清單
-  drawList(ctx, V, small) {
-    const rows = this.outs.slice(0, small ? 4 : LIST_MAX);
+  drawList(ctx, V, small, fg) {
+    // fg：下鑽中的那一群（只列這一群的脫隊股）
+    const rows = (fg ? this.outs.filter((x) => x.g === fg) : this.outs).slice(0, small ? 4 : LIST_MAX);
     const h = this.hk, fs = small ? 10 : 11, lh = fs + 6;
     ctx.font = `600 ${fs}px "PingFang TC", sans-serif`;
-    const head = '脫隊股：今天和同群反方向';
+    const head = fg ? `脫隊股（${fg.tag}群）` : '脫隊股：今天和同群反方向';
     const lines = rows.map((x) => [`${x.id} ${x.name}`, `群 ${signed(x.clusterMean)}`, `它 ${signed(x.pct)}`, x]);
     const sub = `${h.asOf} · ${this.filtered ? '選定產業的' : ''}流動股 ${this.nLiquid ?? h.corr.n} 檔 · ${this.groups.length} 群`;
     let w = Math.max(ctx.measureText(head).width, ctx.measureText(sub).width * 0.92);
@@ -196,7 +229,7 @@ export class ClusterMode {
     ctx.fillStyle = `rgb(${HOT})`; ctx.fillText(head, x0 + 8, y); y += lh;
     ctx.font = `${fs - 1}px "PingFang TC", sans-serif`; ctx.fillStyle = '#8fa3bd'; ctx.fillText(sub, x0 + 8, y); y += lh;
     ctx.font = `${fs}px "PingFang TC", sans-serif`;
-    if (!lines.length) { ctx.fillStyle = '#dbe7f7'; ctx.fillText(this.filtered ? '選定產業今天沒有脫隊股' : '今天沒有脫隊股', x0 + 8, y); return; }
+    if (!lines.length) { ctx.fillStyle = '#dbe7f7'; ctx.fillText(fg ? '這一群今天沒有脫隊股' : this.filtered ? '選定產業今天沒有脫隊股' : '今天沒有脫隊股', x0 + 8, y); return; }
     for (const [a, b, c, x] of lines) {
       ctx.fillStyle = '#eaf3ff'; ctx.fillText(a, x0 + 8, y);
       const cw = ctx.measureText(c).width, bw = ctx.measureText(b).width;
