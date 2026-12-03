@@ -139,6 +139,7 @@ canvas { display: block; width: 100%; flex: 1; min-height: 0; }
 .g-mine i.ring { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid; }
 .g-mine i.ring.up { border-color: rgb(255,77,94); } .g-mine i.ring.dn { border-color: rgb(32,214,138); margin-right: 2px; }
 .g-mine i.ring.anc { border-color: rgb(255,95,210); } .g-mine i.ring.w { border: 1.5px dashed rgb(159,216,255); }
+.g-mine i.ring.alert { border: 2px dashed rgb(255,184,76); }
 .tip .mine-tip { color: #ffd166; } .tip .mine-tip.w { color: rgb(159,216,255); }
 /* 展示模式的產業篩選：按鈕＋下拉面板（面板放在星系畫布的右上角） */
 .g-ind-btn { flex: none; font: 400 10px var(--mono); color: var(--dim); background: transparent; border: 1px solid var(--line2); padding: 1px 7px; cursor: pointer; white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
@@ -312,3 +313,10 @@ body.fs-showcase .fs-btn { border-color: var(--cyan); color: var(--cyan); }
 @media (max-aspect-ratio: 9/10) {
   .i-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); flex: 1.5; }
 }
+
+/* 輪動警示（public/viz/rotation-alerts.js）：持股與自選股列上的小標記，滑鼠移上去看說明
+   用 span.ra-badge 提高權重，蓋過 .sig-row .nm span 的灰字 */
+span.ra-badge { display: inline-block; margin-left: 5px; padding: 0 3px; font: 600 9.5px/14px var(--sans); white-space: nowrap; cursor: help; vertical-align: 1px; }
+span.ra-badge.warn { color: #04060b; background: #ffb84c; border: 1px solid #ffb84c; }
+span.ra-badge.good { color: #8fc4ff; background: transparent; border: 1px solid rgba(92,170,255,.45); font-weight: 400; }
+span.ra-badge.compact { padding: 0 2px; margin-left: 3px; font-size: 9px; }

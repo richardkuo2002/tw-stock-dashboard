@@ -1,6 +1,8 @@
 import { Galaxy } from './galaxy.js';
 import { IntlPanel } from './intl.js';
 import { Watchlist, ID_RE, WATCHLIST_MAX } from './watchlist.js';
+import { onHistory } from './viz/history.js';
+import { rotationAlerts, alertBadge } from './viz/rotation-alerts.js';
 
 const $ = (id) => document.getElementById(id);
 const C = { cyan: '#3ee8ff', violet: '#a68bff', amber: '#ffc857', up: '#ff4d5e', down: '#20d68a', dim: '#5f7590', line: '#18263a', text: '#c9d6e8' };
@@ -11,6 +13,15 @@ const cls = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : 'dim');
 const colOf = (v) => (v > 0 ? C.up : v < 0 ? C.down : C.dim);
 
 let snap = null;
+
+// 輪動警示（持股與自選股共用）：歷史資料到了才算，同一份資料每檔只算一次
+const rot = { h: null, cache: new Map() };
+function alertOf(id) {
+  if (!rot.h) return null;
+  if (!rot.cache.has(id)) rot.cache.set(id, rotationAlerts(rot.h, [id]).get(id) ?? null);
+  return rot.cache.get(id);
+}
+const rotationBadge = (id, compact) => alertBadge(alertOf(id), { compact });
 let kState = { key: 'TAIEX', candles: [], inst: null, title: '加權指數', hover: -1 };
 
 // ---------- canvas 工具 ----------
@@ -245,7 +256,7 @@ function renderSignals() {
   }
   const rows = snap.signals.map((s, i) => `
     <div class="sig-row ${kState.key === s.id ? 'on' : ''}" data-id="${s.id}" data-name="${s.name}" style="animation-delay:${i * 60}ms">
-      <div class="nm"><b>${s.id}</b><span>${s.name === s.id ? '' : s.name}</span></div>
+      <div class="nm"><b>${s.id}</b>${rotationBadge(s.id, true)}<span>${s.name === s.id ? '' : s.name}</span></div>
       <div class="num">${fmt(s.close, s.close >= 1000 ? 0 : 2)}</div>
       <div class="num ${cls(s.pct)}">${signed(s.pct)}%</div>
       <div class="chips">${CHIPS.map(([k, t, hot]) => `<span class="chip ${s.checks[k] ? 'on' : ''} ${hot ? 'hot' : ''}" title="${t}">${t}</span>`).join('')}</div>
@@ -458,7 +469,7 @@ function loadPortfolio() {
   portfolio.loading ??= (async () => {
     try {
       const mod = await import('./portfolio.js');
-      const ok = await mod.mount($('portfolioView'), { snap, showStock });
+      const ok = await mod.mount($('portfolioView'), { snap, showStock, rotationBadge });
       if (ok === false) return hidePortfolio('沒有持股資料，隱藏分頁');
       portfolio.mod = mod; portfolio.state = 'mounted';
     } catch (e) { hidePortfolio('載入失敗：' + e.message); }
@@ -538,6 +549,7 @@ async function load(first) {
     drawAll();
     if (!galaxy) { galaxy = new Galaxy($('cGalaxy'), $('gTip'), (id, name) => showStock(id, name), { holdings: !STATIC, loadHoldings: STATIC ? null : loadGalaxyHoldings }); galaxy.setPaused(view !== 'showcase'); }
     galaxy.setData(snap.stocks, snap.industries);
+    galaxy.setAlerts(alertOf);
     syncGalaxyWatch();
     if (first) {
       await probePortfolio();
@@ -551,6 +563,14 @@ async function load(first) {
     console.error(e);
   }
 }
+// 歷史資料（輪動圖、分群）到了：重算警示，更新自選股列、持股面板與星系疊加層
+onHistory((h) => {
+  rot.h = h; rot.cache.clear();
+  if (snap) renderSignals();
+  portfolio.mod?.refreshBadges?.();
+  galaxy?.setAlerts(alertOf);
+});
+
 setView(new URLSearchParams(location.search).get('view') ?? 'intl');
 load(true);
 setInterval(() => load(false), 5 * 60_000);

@@ -474,7 +474,7 @@ function render(d) {
     const sc = h.signal?.score;
     const chk = h.signal ? Object.entries(h.signal.checks).filter(([, v]) => v).map(([k]) => SIGNAL_LABELS[k]).join('、') || '無' : '';
     return `<tr data-pf-id="${esc(h.id)}" data-pf-name="${esc(h.name)}" title="${esc(tip)}" class="${selected === h.id ? 'on' : ''}" style="animation-delay:${i * 35}ms">
-      <td><span class="sw" style="background:${colorOf.get(h.id)}"></span><b>${esc(h.id)}</b>${h.name !== h.id ? `<span class="nm">${esc(h.name)}</span>` : ''}${h.etf ? '<span class="etf">ETF</span>' : ''}${tagsOf(h, d)}</td>
+      <td><span class="sw" style="background:${colorOf.get(h.id)}"></span><b>${esc(h.id)}</b>${h.name !== h.id ? `<span class="nm">${esc(h.name)}</span>` : ''}${h.etf ? '<span class="etf">ETF</span>' : ''}${tagsOf(h, d)}${ctx?.rotationBadge?.(h.id) ?? ''}</td>
       <td>${lotsText(h.shares)}</td>
       <td>${h.costStatus === 'unknown' ? '<span class="tbd" title="成本待確認：只算市值，不算進損益">待確認</span>' : price(h.avgCost)}</td>
       <td class="pf-big">${price(h.close)}</td>
@@ -625,6 +625,9 @@ export async function mount(containerEl, context = {}) {
     return false;
   }
 }
+
+// 輪動警示（public/viz/rotation-alerts.js，由 app.js 透過 ctx.rotationBadge 提供）算好了：重畫一次表格
+export function refreshBadges() { if (last && root && !editing()) render(last); }
 
 export async function update(snap) {
   if (!root) return;
