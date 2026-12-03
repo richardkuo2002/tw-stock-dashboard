@@ -34,15 +34,21 @@ jobs:
           node-version: 22
 
       # 保留上一次的資料快取：某個來源暫時抓不到時，lib/cache.mjs 會沿用舊資料
-      # data/history/ 是每天一個檔案的全市場歷史資料，保留下來就只需要補新的日期（從零補 70 天約 8～10 分鐘）
       - name: Restore data cache
         uses: actions/cache@v4
         with:
-          path: |
-            data/cache
-            data/history
+          path: data/cache
           key: data-cache-${{ github.run_id }}
           restore-keys: data-cache-
+
+      # 全市場歷史資料（每天一個檔案）：保留下來就只需要補新的日期（從零補 70 天在 runner 上約 12 分鐘）
+      # 和上面分開存：改 path 會讓舊的 data-cache 對不上，FinMind 資料就得全部重抓
+      - name: Restore history cache
+        uses: actions/cache@v4
+        with:
+          path: data/history
+          key: data-history-${{ github.run_id }}
+          restore-keys: data-history-
 
       - name: Build static site
         env:

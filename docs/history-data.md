@@ -6,7 +6,7 @@
 
 | 版本 | 位置 | 說明 |
 | --- | --- | --- |
-| 本機 `node server.mjs` | `GET /api/history` | 第一次呼叫會在背景補 70 天（約 8～10 分鐘），補完前先回傳已有的部分，`status.ready` 為 `false`。之後每 30 分鐘最多檢查一次有沒有新的日期。 |
+| 本機 `node server.mjs` | `GET /api/history` | 第一次呼叫會在背景補 70 天（本機約 9 分鐘、GitHub runner 約 12 分鐘），補完前先回傳已有的部分，`status.ready` 為 `false`。之後每 30 分鐘最多檢查一次有沒有新的日期。 |
 | 靜態版（GitHub Pages） | `data/history.json` | 由 `scripts/build-static.mjs` 產生。`data/meta.json` 的 `history` 欄位有摘要（資料日、天數、請求數）。 |
 
 這份資料沒有放進 `snapshot.json`，因為大小約 500 KB～1 MB，前端切到需要它的模式時再載入即可：
@@ -17,6 +17,8 @@ const h = await fetch(isStatic ? 'data/history.json' : '/api/history').then((r) 
 ```
 
 本機版多一個 `status` 欄位：`{ updating, days, target, ready, lastUpdate }`。`ready` 是 `false` 時，`returns`、`corr` 可能是 `null`（不到 60 天），產業輪動至少要 30 天左右才有值。
+
+產業分類來自 FinMind（`sources.industries()`，24 小時快取，失敗時沿用舊資料）。完全拿不到時所有股票都是「其他」，`industries` 會是空陣列，分群的 `label` 也會是「其他」；前端要能處理這種情況。
 
 ## 原始資料（每天一個檔案）
 
