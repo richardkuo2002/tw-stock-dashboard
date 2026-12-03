@@ -10,6 +10,7 @@ import { clamp, signed, TAU } from './util.js';
 
 const STRIDE = 5;
 const UP = '255,77,94', DOWN = '32,214,138', FLAT = '170,184,204', WATCH = '159,216,255';
+const ALERT = '255,184,76'; // 輪動警示（產業轉弱、脫隊、個股轉弱）：和輪動圖「轉弱」象限同色
 const ANC = '255,95,210'; // 持股所屬的群：洋紅（金色在籌碼模式是「法人連買」，避免撞色）
 const SEEN = 0.4; // 粒子透明度低於這個值，代表模式把它收在邊緣或淡化（沒有真的畫在圖上）
 
@@ -59,12 +60,22 @@ export class MineOverlay {
   }
 
   setWatch(list) { this.watch = (list ?? []).map((s) => ({ id: String(s.id), name: s.name ?? s.id })); }
+  // 輪動警示查詢：id → { level: 'warn'|'good', items: [{ text }] } 或 null
+  setAlerts(fn) { this.alertOf = typeof fn === 'function' ? fn : null; }
+  warnOf(id) { const a = this.alertOf?.(id); return a?.level === 'warn' ? a : null; }
 
   holdingOf(state, id) { return state === 'hold' || state === 'all' ? this.hmap?.get(id) ?? null : null; }
   watchOf(state, id) { return state === 'all' || state === 'watch' ? this.watch.find((w) => w.id === id) ?? null : null; }
 
   // 滑鼠提示多加的一行
   tipLine(state, p) {
+    const base = this.tipBase(state, p);
+    if (!base) return '';
+    const a = this.alertOf?.(p.id);
+    return a ? base + a.items.map((x) => `<br><span style="color:${x.level === 'warn' ? `rgb(${ALERT})` : '#8fc4ff'}">${x.level === 'warn' ? '⚠' : '↗'} ${esc(x.text)}</span>`).join('') : base;
+  }
+
+  tipBase(state, p) {
     const h = this.holdingOf(state, p.id);
     if (h) {
       const c = pnlRgb(h);
@@ -141,6 +152,19 @@ export class MineOverlay {
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x + r * 0.71, y - r * 0.71, 2.2, 0, TAU); ctx.fill();
     }
 
+    // 輪動警示：持股或自選股碰到產業轉弱、脫隊、個股轉弱時，最外面再加一圈橘色閃爍虛線
+    res.warn = 0;
+    ctx.setLineDash([5, 3]);
+    for (const { id, i, hold } of [...res.hold.map((x) => ({ id: x.h.id, i: x.i, hold: x.h })), ...res.watch.map((x) => ({ id: x.w.id, i: x.i }))]) {
+      if (!this.warnOf(id)) continue;
+      res.warn++;
+      const o = i * STRIDE, blink = 0.55 + 0.45 * Math.sin(sec * 4 + i);
+      const r = radius(i) + 5 + (hold ? Math.sqrt(Math.max(0, hold.weight)) * 16 : 0) + 6;
+      ctx.strokeStyle = `rgba(${ALERT},${blink.toFixed(3)})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cur[o], cur[o + 1], r, 0, TAU); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
     // 標籤（過場中先藏起來）：代號名稱＋損益 %，模式有說明時多一行
     if (!moving) {
       const small = vw < 560;
@@ -208,6 +232,7 @@ export class MineOverlay {
       const n = this.watch.filter((w) => !(showHold && this.hmap?.has(w.id))).length;
       rows.push(`<div class="ml"><i class="ring w"></i>虛線圈＝自選股${n ? `（畫面上 ${res.watch.length}／${n} 檔）` : ''}</div>`);
     }
+    if (res.warn) rows.push(`<div class="ml"><i class="ring alert"></i>橘色閃圈＝輪動警示 ${res.warn} 檔（產業轉弱、脫隊或個股轉弱，滑鼠移上去看說明）</div>`);
     return rows.join('');
   }
 }

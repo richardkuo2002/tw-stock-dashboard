@@ -155,6 +155,8 @@ export class Galaxy {
   // 「只看持股＋自選」時，名單變了要重新篩選
   setHoldings(list, err) { this.mine.setHoldings(list, err); if (this.filter.kind === 'mine') this.apply(); }
   setWatch(list) { this.mine.setWatch(list); if (this.filter.kind === 'mine') this.apply(); }
+  // 輪動警示：id → { level, items }（public/viz/rotation-alerts.js），疊加層打開時在警示的那檔加橘色閃爍外框
+  setAlerts(fn) { this.mine.setAlerts(fn); }
   // 疊加層要顯示持股、而且資料過期（新快照）時才去讀
   needHoldings() {
     if (!this.loadHoldings || !this.holdStale || this.holdBusy || !(['hold', 'all'].includes(this.overlay) || this.filter.kind === 'mine')) return;
