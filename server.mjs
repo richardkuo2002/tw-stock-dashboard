@@ -22,6 +22,7 @@ const { loadSourcesConfig, triggerSync, TriggerError } = await import('./lib/bro
 const { getHistory } = await import('./lib/history.mjs');
 const { handleEditApi } = await import('./lib/portfolio-edit.mjs');
 const { corporateActions, fetchRawEvents } = await import('./lib/corporate-actions.mjs');
+const { dividendIncome, fetchCashDividends } = await import('./lib/dividends.mjs');
 const { finmind } = await import('./lib/sources.mjs');
 const { cached } = await import('./lib/cache.mjs');
 
@@ -93,6 +94,20 @@ async function corpActionsApi(req, res) {
   return send(res, 200, await corporateActions(lots, sync, { fetchRaw }));
 }
 
+// 股利與真實報酬（估算已領的現金股利）：防護同 /api/portfolio，另開一支 API，FinMind 慢的時候不拖慢持股面板。
+async function dividendsApi(req, res) {
+  if (!isLocalHost(req)) return send(res, 403, { error: '持股資料只開放本機（localhost）讀取' });
+  let lots, sync, fills;
+  try {
+    ({ lots, sync, fills } = await loadAllHoldings());
+  } catch (e) {
+    if (!(e instanceof PortfolioError)) throw e;
+    return send(res, e.code === 'missing' ? 404 : 422, { error: e.message });
+  }
+  const fetchRaw = (id, start) => fetchCashDividends(id, start, { finmind, cached });
+  return send(res, 200, await dividendIncome(lots, sync, fills, { fetchRaw }));
+}
+
 // 立即同步：POST /api/broker-sources/<id>/sync
 // 只接受本機 Host、只接受 POST，而且要帶自訂標頭 X-TW-Deck（其他網站的網頁送不出這個標頭，避免被跨站觸發）。
 // 只會執行設定檔裡那個來源的 trigger（受限金鑰，不帶任何指令內容），不接受任何參數。
@@ -153,6 +168,7 @@ createServer(async (req, res) => {
     if (url.pathname === '/api/snapshot') return send(res, 200, await getSnapshot());
     if (url.pathname === '/api/portfolio') return await portfolioApi(req, res);
     if (url.pathname === '/api/corp-actions') return await corpActionsApi(req, res);
+    if (url.pathname === '/api/dividends') return await dividendsApi(req, res);
     if (url.pathname === '/api/watchlist') return await watchlistApi(req, res);
     const bs = url.pathname.match(/^\/api\/broker-sources\/([a-z0-9-]{1,32})\/sync$/);
     if (bs) return await brokerSyncApi(req, res, bs[1]);
