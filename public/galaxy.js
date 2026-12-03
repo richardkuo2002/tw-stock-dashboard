@@ -28,7 +28,7 @@ export class Galaxy {
     this.resize();
     this.bindPointer();
     this.bindUI();
-    requestAnimationFrame((t) => this.frame(t));
+    this.paused = false; this.raf = requestAnimationFrame((t) => this.frame(t));
   }
 
   get mode() { return this.modes[this.mi]; }
@@ -38,6 +38,18 @@ export class Galaxy {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.w = this.cv.clientWidth; this.h = this.cv.clientHeight; this.dpr = dpr;
     this.cv.width = Math.round(this.w * dpr); this.cv.height = Math.round(this.h * dpr);
+  }
+
+  // 看不到星系時（切到別的分頁）停止繪圖迴圈，節省效能
+  setPaused(on) {
+    on = !!on;
+    if (on === this.paused) return;
+    this.paused = on;
+    if (on) { this.mouse = null; this.drag = null; this.tip.style.display = 'none'; return; }
+    this.resize();
+    this.autoAt = performance.now();
+    if (this.trans) this.trans.t0 = performance.now(); // 暫停期間沒播完的過場（例如第一次載入的噴發）重新播放
+    if (!this.raf) this.raf = requestAnimationFrame((t) => this.frame(t));
   }
 
   setData(stocks, industries) {
@@ -96,8 +108,8 @@ export class Galaxy {
   }
 
   bindUI() {
-    const panel = this.cv.closest('.panel'); if (!panel) return;
-    const h3 = panel.querySelector('h3');
+    const panel = this.cv.closest('[data-galaxy-ui]') ?? this.cv.closest('.panel'); if (!panel) return;
+    const h3 = panel.querySelector('[data-galaxy-bar]') ?? panel.querySelector('h3');
     this.hintEl = panel.querySelector('.hint');
     this.legendEl = panel.querySelector('.g-legend');
     this.legendNote = this.legendEl?.querySelector('.dim');
@@ -117,7 +129,7 @@ export class Galaxy {
     bar.append(this.autoBtn);
     h3.append(bar);
     window.addEventListener('keydown', (e) => {
-      if (e.target.closest?.('input,textarea')) return;
+      if (this.paused || e.target.closest?.('input,textarea')) return;
       if (e.key === '[' || e.key === ']') this.setMode(this.mi + (e.key === ']' ? 1 : -1), true);
     });
     this.syncUI();
@@ -172,7 +184,8 @@ export class Galaxy {
   }
 
   frame(t) {
-    requestAnimationFrame((tt) => this.frame(tt));
+    if (this.paused) { this.raf = null; return; }
+    this.raf = requestAnimationFrame((tt) => this.frame(tt));
     if (!this.w) return;
     const t0 = performance.now();
     this.draw(t);
