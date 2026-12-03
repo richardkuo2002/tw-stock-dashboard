@@ -9,3 +9,6 @@ portfolio.json
 portfolio*.json
 **/portfolio*.json
 !/portfolio.example.json
+
+# 個人文件（券商同意書等），只留在本機
+docs/private/
