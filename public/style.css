@@ -104,14 +104,22 @@ canvas { display: block; width: 100%; flex: 1; min-height: 0; }
 
 /* K 線 */
 .tabs { margin-left: auto; display: flex; gap: 4px; }
-.tabs button { font: 400 10px var(--mono); color: var(--dim); background: transparent; border: 1px solid var(--line2); padding: 1px 8px; cursor: pointer; }
-.tabs button.on { color: #04060b; background: var(--cyan); border-color: var(--cyan); }
+.tabs button, .vtabs button { font: 400 10px var(--mono); color: var(--dim); background: transparent; border: 1px solid var(--line2); padding: 1px 8px; cursor: pointer; }
+.tabs button.on, .vtabs button.on { color: #04060b; background: var(--cyan); border-color: var(--cyan); }
 .kinfo { font-size: 10.5px; color: var(--dim); height: 14px; white-space: nowrap; overflow: hidden; }
 .kinfo b { color: #eaf3ff; font-weight: 500; margin-right: 8px; }
 
 /* 星系 */
 .p-galaxy { background: radial-gradient(ellipse at 50% 55%, rgba(76, 60, 160, .16), transparent 65%), var(--panel); }
 #cGalaxy { cursor: grab; } #cGalaxy:active { cursor: grabbing; }
+/* 主視覺切換：樣式沿用 .tabs，但不能共用 class（app.js 會把 .tabs 當 K 線切換） */
+.p-galaxy h3 { flex-wrap: nowrap; white-space: nowrap; }
+.p-galaxy .hint { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.vtabs { display: flex; gap: 4px; flex: none; }
+.vtabs button:hover:not(.on) { color: var(--text); border-color: var(--cyan); }
+.vtabs button.auto { position: relative; margin-left: 4px; overflow: hidden; }
+.vtabs button.auto.on { color: var(--amber); background: transparent; border-color: var(--amber); }
+.vtabs button.auto.on::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: var(--p, 0%); background: var(--amber); }
 .g-legend { position: absolute; left: 10px; bottom: 8px; display: flex; gap: 6px; align-items: center; font-size: 10px; color: var(--dim); }
 .g-legend .grad { width: 90px; height: 5px; background: linear-gradient(90deg, var(--down), #3a4a60, var(--up)); }
 .tip { position: absolute; pointer-events: none; display: none; padding: 5px 8px; font-size: 11px; background: rgba(4,6,11,.92); border: 1px solid var(--cyan); box-shadow: 0 0 14px rgba(62,232,255,.25); white-space: nowrap; z-index: 5; }
