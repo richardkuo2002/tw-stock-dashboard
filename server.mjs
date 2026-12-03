@@ -21,6 +21,9 @@ const { loadAllHoldings, computePortfolio, PortfolioError } = await import('./li
 const { loadSourcesConfig, triggerSync, TriggerError } = await import('./lib/broker-sources.mjs');
 const { getHistory } = await import('./lib/history.mjs');
 const { handleEditApi } = await import('./lib/portfolio-edit.mjs');
+const { corporateActions, fetchRawEvents } = await import('./lib/corporate-actions.mjs');
+const { finmind } = await import('./lib/sources.mjs');
+const { cached } = await import('./lib/cache.mjs');
 
 const config = JSON.parse(await readFile(new URL('./config.json', import.meta.url), 'utf8'));
 const PORT = Number(process.env.PORT ?? config.port ?? 5173);
@@ -74,6 +77,20 @@ async function portfolioApi(req, res) {
   // 有設定券商來源時才多 sync／notices 兩個區塊；沒設定時回應和以前一樣
   if (sync) Object.assign(body, { sync, notices });
   return send(res, 200, body);
+}
+
+// 持股除權事件提醒（現增、配股、減資）：防護同 /api/portfolio。另開一支 API，FinMind 慢的時候不拖慢持股面板。
+async function corpActionsApi(req, res) {
+  if (!isLocalHost(req)) return send(res, 403, { error: '持股資料只開放本機（localhost）讀取' });
+  let lots, sync;
+  try {
+    ({ lots, sync } = await loadAllHoldings());
+  } catch (e) {
+    if (!(e instanceof PortfolioError)) throw e;
+    return send(res, e.code === 'missing' ? 404 : 422, { error: e.message });
+  }
+  const fetchRaw = (id, start) => fetchRawEvents(id, start, { finmind, cached });
+  return send(res, 200, await corporateActions(lots, sync, { fetchRaw }));
 }
 
 // 立即同步：POST /api/broker-sources/<id>/sync
@@ -135,6 +152,7 @@ createServer(async (req, res) => {
   try {
     if (url.pathname === '/api/snapshot') return send(res, 200, await getSnapshot());
     if (url.pathname === '/api/portfolio') return await portfolioApi(req, res);
+    if (url.pathname === '/api/corp-actions') return await corpActionsApi(req, res);
     if (url.pathname === '/api/watchlist') return await watchlistApi(req, res);
     const bs = url.pathname.match(/^\/api\/broker-sources\/([a-z0-9-]{1,32})\/sync$/);
     if (bs) return await brokerSyncApi(req, res, bs[1]);

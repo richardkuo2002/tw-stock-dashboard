@@ -6,6 +6,8 @@
 //
 // 持股資料只從本機 node server.mjs 的 /api/portfolio 讀取；靜態版不會有這支 API。
 
+import { corpBadge, corpBanner, corpHint, loadCorpActions } from './corp-actions.js';
+
 const STATIC = document.querySelector('meta[name="tw-deck-mode"]')?.content === 'static';
 const PALETTE = ['#3ee8ff', '#a68bff', '#ffc857', '#5b8cff', '#ff9ad5', '#7fdbca', '#c9b6ff', '#ffb27a'];
 const SIGNAL_LABELS = { aboveMa20: '站上月線', maBull: '多頭排列', volSurge: '量增', breakout20: '突破20日高', foreignBuy3: '外資連買', trustBuy3: '投信連買' };
@@ -302,7 +304,7 @@ function costEditor(d) {
     </tr>`).join('');
     return `<tbody class="pf-grp">
       <tr class="pf-grp-h"><td colspan="5"><b>${esc(r.id)}</b> <span class="dim">${esc(r.name !== r.id ? r.name : '')} · ${esc(label)}回報 ${num(r.shares)} 股</span>${r.unknown ? ' <span class="tbd">待確認</span>' : ''}
-        <span class="st ${st.ok ? 'ok' : 'warn'}" data-pf-st="${esc(r.key)}">${esc(st.text)}</span></td></tr>
+        <span class="st ${st.ok ? 'ok' : 'warn'}" data-pf-st="${esc(r.key)}">${esc(st.text)}</span>${corpHint(r.id)}</td></tr>
       ${lotRows}
       <tr><td></td><td colspan="4"><button class="pf-mini" data-pf-addlot="${esc(r.key)}">＋ 再加一批</button> <button class="pf-sync-btn" data-pf-save="${esc(r.key)}">儲存</button>${m ? ` <span class="${m.ok ? 'ok' : 'bad'}">${esc(m.text)}</span>` : ''}</td></tr>
     </tbody>`;
@@ -474,7 +476,7 @@ function render(d) {
     const sc = h.signal?.score;
     const chk = h.signal ? Object.entries(h.signal.checks).filter(([, v]) => v).map(([k]) => SIGNAL_LABELS[k]).join('、') || '無' : '';
     return `<tr data-pf-id="${esc(h.id)}" data-pf-name="${esc(h.name)}" title="${esc(tip)}" class="${selected === h.id ? 'on' : ''}" style="animation-delay:${i * 35}ms">
-      <td><span class="sw" style="background:${colorOf.get(h.id)}"></span><b>${esc(h.id)}</b>${h.name !== h.id ? `<span class="nm">${esc(h.name)}</span>` : ''}${h.etf ? '<span class="etf">ETF</span>' : ''}${tagsOf(h, d)}</td>
+      <td><span class="sw" style="background:${colorOf.get(h.id)}"></span><b>${esc(h.id)}</b>${h.name !== h.id ? `<span class="nm">${esc(h.name)}</span>` : ''}${h.etf ? '<span class="etf">ETF</span>' : ''}${tagsOf(h, d)}${corpBadge(h.id)}</td>
       <td>${lotsText(h.shares)}</td>
       <td>${h.costStatus === 'unknown' ? '<span class="tbd" title="成本待確認：只算市值，不算進損益">待確認</span>' : price(h.avgCost)}</td>
       <td class="pf-big">${price(h.close)}</td>
@@ -491,7 +493,7 @@ function render(d) {
   const feeNote = `損益為「現在全部賣出後的淨損益」：已扣買進與賣出手續費 ${rate(d.fees.fee)}、證交稅 ${rate(d.fees.tax)}（ETF ${rate(d.fees.etfTax)}），未計券商折扣與最低手續費`;
 
   root.innerHTML = `<div class="pf">
-    ${renderSync(d)}
+    ${renderSync(d)}${corpBanner(d)}
     <div class="pf-sum">
       <div class="pf-stat"><label>總市值</label><b>${money(t.marketValue)}</b><i>${t.count} 檔 · ${t.lots} 筆</i></div>
       <div class="pf-stat"><label>總成本（含手續費）</label><b>${money(t.costBasis)}</b><i>${t.unknownCost?.length ? `另 ${t.unknownCost.length} 檔成本待確認` : `買進金額 ${money(t.buyAmount)}`}</i></div>
@@ -526,6 +528,7 @@ function render(d) {
     </div>
   </div>`;
   scheduleSync(d);
+  loadCorpActions(d, () => { if (last && !editing()) render(last); });
 }
 
 // 有券商來源時：每 60 秒重新讀一次；有來源在同步中時每 5 秒讀一次；按鈕冷卻每秒倒數
