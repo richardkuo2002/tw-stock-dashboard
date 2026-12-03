@@ -100,8 +100,16 @@
     </section>
 
     <section class="panel p-signals">
-      <h3>自選股訊號 <span class="tag">SCAN</span></h3>
-      <div class="sig-head"><span>代號</span><span>收盤</span><span>漲跌</span><span>條件</span><span>分數</span></div>
+      <h3>自選股訊號 <span class="tag">SCAN</span><span class="w-note" id="wNote"></span><button class="w-btn" id="wToggle" type="button">＋ 新增</button></h3>
+      <div class="w-add" id="wAdd" hidden>
+        <div class="w-line">
+          <input id="wInput" type="text" inputmode="numeric" maxlength="7" placeholder="輸入股票代號，例如 2330" autocomplete="off" aria-label="股票代號">
+          <button class="w-btn ok" id="wOk" type="button" hidden>確認新增</button>
+          <button class="w-btn" id="wCancel" type="button">關閉</button>
+        </div>
+        <div class="w-msg" id="wMsg" role="status"></div>
+      </div>
+      <div class="sig-head"><span>代號</span><span>收盤</span><span>漲跌</span><span>條件</span><span>分數</span><span></span></div>
       <div id="signals" class="sig-list"></div>
     </section>
 

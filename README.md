@@ -55,7 +55,10 @@ node server.mjs
 
 ## 設定
 
-- `config.json`：自選股清單（`watchlist`）與連接埠。
+- `config.json`：連接埠。
+- 自選股：在「自選股訊號」面板按「＋ 新增」輸入代號（會顯示名稱讓你確認），每列右邊的「×」可以移除，最多 50 檔。
+  - 本機版存在 repo 根目錄的 `watchlist.local.json`（已加進 `.gitignore`，格式 `["2330","0050"]`），存檔後訊號馬上重新計算，不用重開伺服器。沒有這個檔時自選股是空的。測試時可以用環境變數 `WATCHLIST_FILE` 指定別的檔案。
+  - 公開版（GitHub Pages）預設是空的，清單只存在你這個瀏覽器的 localStorage，換瀏覽器或清除網站資料就會不見。訊號在瀏覽器裡用預先產生的個股資料計算（和本機版共用 `public/signals.js`），所以只能加成交值前 N 大的個股，其他的請用本機版。
 - `.env`（選填）：`FINMIND_TOKEN=...`。FinMind 免費註冊就能拿到，可以提高每小時的請求上限。
 - 快取放在 `data/cache/`，資料過期才會重抓；抓取失敗時會沿用舊資料。
 
@@ -68,7 +71,7 @@ node scripts/build-static.mjs   # 本機產生 dist/，可以用任何靜態伺�
 ```
 
 - 輸出 `dist/`：`public/` 全部檔案、`data/snapshot.json`、`data/stock/<代號>.json`、`data/meta.json`。`dist/index.html` 會注入 `<meta name="tw-deck-mode" content="static">`，前端看到這個標記就改讀相對路徑的 `data/…`，不呼叫 `/api`。本機 `node server.mjs` 不受影響。
-- 個股 K 線只預先產生「自選股 + 成交值前 N 大」。FinMind 免費額度有限（每檔要打 2 次 API），預設沒有 token 時 N＝100，有 token 時 N＝250，可以用環境變數 `STOCK_TOP_N` 調整。點到沒有預先產生的個股時，K 線標題會顯示提示。
+- 個股 K 線只預先產生「成交值前 N 大」（公開版的自選股訊號也是用這些資料算的）。FinMind 免費額度有限（每檔要打 2 次 API），預設沒有 token 時 N＝100，有 token 時 N＝250，可以用環境變數 `STOCK_TOP_N` 調整。點到沒有預先產生的個股時，K 線標題會顯示提示。
 - 加權指數與全市場行情都抓不到時，建置會失敗，Pages 會保留上一版，不會發佈空白頁面；個別個股抓失敗只會跳過。
 - Workflow：`.github/workflows/pages.yml`
   - 觸發：push 到 `main`、手動執行（Actions 頁面的 Run workflow）、週一到週五台灣時間 15:30 與 18:30 排程（GitHub 排程常會延遲幾分鐘到幾十分鐘）。PR 只跑 build 不部署。

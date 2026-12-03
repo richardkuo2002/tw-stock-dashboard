@@ -3,7 +3,8 @@
 //
 // 環境變數（皆選填）：
 //   FINMIND_TOKEN   FinMind token，有的話每小時額度較高，會多產生幾檔個股
-//   STOCK_TOP_N     除了自選股以外，再預先產生「成交值前 N 大」個股（預設：無 token 100、有 token 250）
+//   STOCK_TOP_N     預先產生「成交值前 N 大」個股（預設：無 token 100、有 token 250）。
+//                   公開版的自選股存在各訪客瀏覽器的 localStorage，訊號在前端用這些個股資料計算，所以只能加這 N 檔
 //   STOCK_CONCURRENCY  同時抓幾檔個股（預設 3）
 //   OUT_DIR         輸出目錄（預設 dist）
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -25,11 +26,10 @@ const { buildSnapshot, signalsFor } = await import('../lib/snapshot.mjs');
 const { stockHistory } = await import('../lib/sources.mjs');
 const { updateHistory, buildHistory, stats: historyStats } = await import('../lib/history.mjs');
 
-const config = JSON.parse(await readFile(join(ROOT, 'config.json'), 'utf8'));
 const OUT = join(ROOT, process.env.OUT_DIR ?? 'dist');
 const hasToken = Boolean(process.env.FINMIND_TOKEN);
 // FinMind 免費額度：無 token 約 300 次／小時、有 token 約 600 次／小時。
-// 快照本身約用 6 次 + 自選股每檔 2 次，個股每檔 2 次，預設值留一些餘裕。
+// 快照本身約用 6 次，個股每檔 2 次，預設值留一些餘裕。
 const TOP_N = Number(process.env.STOCK_TOP_N ?? (hasToken ? 250 : 100));
 const CONCURRENCY = Math.max(1, Number(process.env.STOCK_CONCURRENCY ?? 3));
 
@@ -70,6 +70,7 @@ async function assertNoHoldings(dir, label, { allowLocalOnly = false } = {}) {
     const name = basename(file);
     if (/portfolio.*\.json(\.bak)?$/i.test(name)) problems.push(`${rel}：持股檔（或它的 .bak 備份）不能放在${label}`);
     if (/^broker-sources.*\.json$/i.test(name)) problems.push(`${rel}：券商同步設定不能放在${label}`);
+    if (/^watchlist\.local.*\.json/i.test(name)) problems.push(`${rel}：本機自選股清單不能放在${label}`);
     if (!allowLocalOnly && LOCAL_ONLY.has(name)) problems.push(`${rel}：本機測試頁不能出現在${label}`);
     if (/(^|\/)api(\/|$)/.test(rel)) problems.push(`${rel}：${label}不能有 api/ 目錄（/api/portfolio、/api/broker-sources 不能被靜態化）`);
     if (/\.(json|js|mjs|html|txt|csv)$/i.test(name)) {
@@ -81,12 +82,13 @@ async function assertNoHoldings(dir, label, { allowLocalOnly = false } = {}) {
 }
 await assertNoHoldings(join(ROOT, 'public'), 'public/（靜態版的來源）', { allowLocalOnly: true });
 
-log(`FinMind token：${hasToken ? '有' : '沒有（使用免登入額度）'}，個股：自選股 ${config.watchlist.length} 檔 + 成交值前 ${TOP_N} 大`);
+log(`FinMind token：${hasToken ? '有' : '沒有（使用免登入額度）'}，個股：成交值前 ${TOP_N} 大`);
 
 // ---------- 1. 全市場快照 ----------
 let snap;
 try {
-  snap = await buildSnapshot(config.watchlist);
+  // 公開版沒有預設自選股：快照的 signals 是空的，訪客自己加的清單在瀏覽器裡計算訊號
+  snap = await buildSnapshot([]);
 } catch (e) {
   fail(`產生快照時發生例外：${e.stack ?? e.message}`);
 }
@@ -102,7 +104,6 @@ const checks = [
   ['上櫃行情（櫃買 OpenAPI）', Boolean(snap.dates.tpex), `資料日 ${snap.dates.tpex ?? '-'}`],
   ['上市三大法人（證交所 T86）', snap.foreignTop.length > 0, `${snap.foreignTop.length} 筆`],
   ['產業分類（FinMind TaiwanStockInfo）', snap.industries.some((i) => i.name !== '其他'), `${snap.industries.length} 個產業`],
-  ['自選股訊號（FinMind 個股）', snap.signals.length > 0, `${snap.signals.length}/${config.watchlist.length} 檔`],
 ];
 console.log('\n資料來源檢查：');
 for (const [name, ok, detail] of checks) console.log(`  ${ok ? '✔' : '✖'} ${name}：${detail}`);
@@ -138,7 +139,7 @@ await writeFile(join(OUT, '.nojekyll'), '');
 // ---------- 3. 個股 ----------
 const nameOf = Object.fromEntries(snap.stocks.map((s) => [s[0], s[1]]));
 const topByValue = [...snap.stocks].sort((a, b) => b[4] - a[4]).slice(0, TOP_N).map((s) => s[0]);
-const ids = [...new Set([...config.watchlist, ...topByValue])];
+const ids = topByValue;
 
 const done = [];
 const failed = [];
@@ -164,6 +165,8 @@ async function worker() {
   }
 }
 await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+// 公開版自選股訊號是用這些個股資料在瀏覽器算的，一檔都沒有時訪客就加不了自選股（只警告，其他面板照常部署）
+console.log(`\n  ${done.length ? '✔' : '✖'} 個股資料（FinMind 個股，公開版自選股訊號用）：${done.length}/${ids.length} 檔`);
 
 if (failed.length) {
   console.warn(`\n⚠ ${failed.length} 檔個股沒有產生（前端點到時會顯示提示）：`);

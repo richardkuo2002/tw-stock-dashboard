@@ -182,7 +182,23 @@ canvas { display: block; width: 100%; flex: 1; min-height: 0; }
 }
 
 /* 訊號表 */
-.sig-head, .sig-row { display: grid; grid-template-columns: 92px 58px 58px 1fr 52px; gap: 6px; align-items: center; }
+.sig-head, .sig-row { display: grid; grid-template-columns: 92px 58px 58px 1fr 52px 14px; gap: 6px; align-items: center; }
+.sig-row.miss { cursor: default; grid-template-columns: 92px 1fr 14px; }
+.sig-row.miss .nm b { color: var(--dim); }
+.sig-why { font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sig-rm { background: none; border: 0; color: var(--dim); font: 13px/1 var(--sans); cursor: pointer; padding: 0; opacity: .35; }
+.sig-row:hover .sig-rm, .sig-rm:focus-visible { opacity: 1; } .sig-rm:hover { color: var(--up); }
+.sig-empty { padding: 14px 6px; color: #9fb3cc; font-size: 11px; line-height: 1.7; }
+.p-signals h3 { white-space: nowrap; min-width: 0; }
+.w-note { font: 400 9.5px var(--mono); color: var(--dim); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.w-btn { flex: none; font: 500 10px var(--sans); color: var(--cyan); background: rgba(62,232,255,.06); border: 1px solid rgba(62,232,255,.35); padding: 1px 7px; cursor: pointer; }
+.w-btn:hover { background: rgba(62,232,255,.15); } .w-btn.ok { color: #04060b; background: var(--cyan); }
+.w-add { flex: none; padding: 4px 4px 6px; border-bottom: 1px solid var(--line); }
+.w-line { display: flex; gap: 6px; }
+.w-line input { flex: 1; min-width: 0; background: #070c15; border: 1px solid var(--line2); color: #eaf3ff; font: 12px var(--mono); padding: 3px 6px; }
+.w-line input:focus { outline: none; border-color: var(--cyan); }
+.w-msg { font-size: 10.5px; color: #c9d6e8; min-height: 15px; margin-top: 3px; } .w-msg:empty { display: none; }
+.w-msg.err { color: var(--amber); } .w-msg.warn { color: var(--amber); } .w-msg.ok { color: var(--down); }
 .sig-head { color: var(--dim); font-size: 10px; padding: 0 4px 3px; border-bottom: 1px solid var(--line); }
 .sig-list { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .sig-row { flex: 1; max-height: 34px; min-height: 22px; padding: 0 4px; border-bottom: 1px solid rgba(24,38,58,.6); cursor: pointer; position: relative; animation: rowIn .5s both; }

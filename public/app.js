@@ -1,5 +1,6 @@
 import { Galaxy } from './galaxy.js';
 import { IntlPanel } from './intl.js';
+import { Watchlist, ID_RE, WATCHLIST_MAX } from './watchlist.js';
 
 const $ = (id) => document.getElementById(id);
 const C = { cyan: '#3ee8ff', violet: '#a68bff', amber: '#ffc857', up: '#ff4d5e', down: '#20d68a', dim: '#5f7590', line: '#18263a', text: '#c9d6e8' };
@@ -234,15 +235,30 @@ function drawHeat() {
 
 // ---------- 列表 ----------
 const CHIPS = [['aboveMa20', '站上月線'], ['maBull', '多頭排列'], ['volSurge', '量增', 1], ['breakout20', '突破20高', 1], ['foreignBuy3', '外資連買'], ['trustBuy3', '投信連買']];
+const rmBtn = (id) => `<button class="sig-rm" data-rm="${id}" title="從自選股移除" aria-label="移除 ${id}">×</button>`;
 function renderSignals() {
-  $('signals').innerHTML = snap.signals.map((s, i) => `
+  $('wNote').textContent = `${watch.ids.length}/${WATCHLIST_MAX} 檔 · ${watch.where}`;
+  if (!watch.ids.length) {
+    $('signals').innerHTML = `<div class="sig-empty">還沒有自選股。按右上角「＋ 新增」輸入股票代號（例如 ${STATIC ? '2330、2454' : '2330、0050'}），
+      這裡會列出站上月線、多頭排列、量增、突破、外資／投信連買等訊號。<br><span class="dim">清單${watch.where}${STATIC ? `；公開版只能加成交值前 ${watch.topN} 大的個股` : ''}。</span></div>`;
+    return;
+  }
+  const rows = snap.signals.map((s, i) => `
     <div class="sig-row ${kState.key === s.id ? 'on' : ''}" data-id="${s.id}" data-name="${s.name}" style="animation-delay:${i * 60}ms">
-      <div class="nm"><b>${s.id}</b><span>${s.name}</span></div>
+      <div class="nm"><b>${s.id}</b><span>${s.name === s.id ? '' : s.name}</span></div>
       <div class="num">${fmt(s.close, s.close >= 1000 ? 0 : 2)}</div>
       <div class="num ${cls(s.pct)}">${signed(s.pct)}%</div>
       <div class="chips">${CHIPS.map(([k, t, hot]) => `<span class="chip ${s.checks[k] ? 'on' : ''} ${hot ? 'hot' : ''}" title="${t}">${t}</span>`).join('')}</div>
       <div class="score">${Array.from({ length: 6 }, (_, j) => `<i class="${j < s.score ? 'on' : ''}"></i>`).join('')}</div>
-    </div>`).join('');
+      ${rmBtn(s.id)}
+    </div>`);
+  // 清單裡有、但算不出訊號的（公開版沒資料、資料太短或抓取失敗）也列出來，才能移除
+  const has = new Set(snap.signals.map((s) => s.id));
+  for (const id of watch.ids.filter((x) => !has.has(x))) {
+    const why = !watch.hasData(id) ? `公開版沒有這檔資料（只有成交值前 ${watch.topN} 大）` : '暫時算不出訊號（資料不足或抓取失敗）';
+    rows.push(`<div class="sig-row miss"><div class="nm"><b>${id}</b><span>${nameOf(id)}</span></div><div class="sig-why dim">${why}</div>${rmBtn(id)}</div>`);
+  }
+  $('signals').innerHTML = rows.join('');
 }
 function rankRow(r, v, max, color, extra = '') {
   return `<div class="r" data-id="${r.id}" data-name="${r.name}"><div class="barbg" style="width:${(Math.abs(v) / max) * 100}%;background:${color}"></div>
@@ -317,7 +333,7 @@ async function showStock(id, name) {
     let r;
     if (STATIC) {
       staticMeta ??= await fetch('data/meta.json', { cache: 'no-cache' }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
-      const missing = `${id} ${name} · 靜態版只預先產生自選股與成交值前 ${staticMeta?.topN ?? '幾'} 大的個股，這檔沒有 K 線資料`;
+      const missing = `${id} ${name} · 公開版只有成交值前 ${staticMeta?.topN ?? '幾'} 大的個股資料，這檔請用本機版`;
       if (staticMeta && !staticMeta.stocks.includes(id)) { $('kTitle').textContent = missing; return; }
       const x = await fetch(`data/stock/${id}.json`, { cache: 'no-cache' });
       if (x.status === 404) { $('kTitle').textContent = missing; return; }
@@ -335,6 +351,59 @@ async function showStock(id, name) {
     $('kTitle').textContent = `${id} ${name} · 載入失敗（${e.message}）`;
   }
 }
+
+// ---------- 自選股：新增／移除 ----------
+const watch = new Watchlist({ isStatic: STATIC });
+const nameOf = (id) => snap?.stocks.find((s) => s[0] === id)?.[1] ?? '';
+let pending = null; // 等待確認新增的代號
+function watchMsg(html, kind = '') { const m = $('wMsg'); m.innerHTML = html; m.className = 'w-msg ' + kind; }
+function openAdd(open) {
+  $('wAdd').hidden = !open; pending = null; $('wOk').hidden = true; watchMsg('');
+  if (open) { $('wInput').value = ''; $('wInput').focus(); }
+}
+function checkAdd() {
+  pending = null; $('wOk').hidden = true;
+  const id = $('wInput').value.trim().toUpperCase();
+  if (!id) return watchMsg('');
+  if (!ID_RE.test(id)) return watchMsg('代號是 4～6 位數字，可以加一個英文字母，例如 2330、00878、2881A', 'err');
+  if (watch.ids.includes(id)) return watchMsg(`${id} ${nameOf(id)} 已經在自選股裡`, 'err');
+  if (watch.ids.length >= WATCHLIST_MAX) return watchMsg(`自選股最多 ${WATCHLIST_MAX} 檔，請先移除幾檔`, 'err');
+  if (!watch.hasData(id)) return watchMsg(`公開版只有成交值前 ${watch.topN} 大的個股資料，${id}${nameOf(id) ? ' ' + nameOf(id) : ''} 請用本機版（node server.mjs）`, 'err');
+  const name = nameOf(id);
+  pending = id; $('wOk').hidden = false;
+  const noName = id.startsWith('0') ? `${id} 是 ETF 或特殊代號，全市場行情裡沒有名稱可以對照` : `找不到 ${id} 今天的行情（可能是代號打錯或停牌）`;
+  watchMsg(name ? `<b>${id}</b> ${name}　確認要加入嗎？` : `${noName}，確定代號正確再按確認`, name ? '' : 'warn');
+}
+async function saveWatch(ids, okMsg) {
+  try {
+    const signals = await watch.save(ids);
+    snap.signals = signals ?? (await watch.signals(nameOf));
+    renderSignals(); renderTapes(); syncGalaxyWatch();
+    if (okMsg) watchMsg(okMsg, 'ok');
+  } catch (e) {
+    watchMsg(`存檔失敗：${e.message}`, 'err');
+  }
+}
+function syncGalaxyWatch() { galaxy?.setWatch(watch.ids.map((id) => ({ id, name: nameOf(id) || id }))); }
+$('wToggle').addEventListener('click', () => openAdd($('wAdd').hidden));
+$('wInput').addEventListener('input', checkAdd);
+$('wInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); if (pending) $('wOk').click(); else checkAdd(); }
+  if (e.key === 'Escape') { e.stopPropagation(); openAdd(false); }
+});
+$('wOk').addEventListener('click', async () => {
+  const id = pending; if (!id) return;
+  $('wOk').hidden = true; pending = null;
+  await saveWatch([...watch.ids, id], `已加入 ${id} ${nameOf(id)}`);
+  $('wInput').value = ''; $('wInput').focus();
+});
+$('wCancel').addEventListener('click', () => openAdd(false));
+$('signals').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-rm]'); if (!b) return;
+  e.stopPropagation(); // 不要觸發下面「點列看 K 線」
+  const id = b.dataset.rm;
+  saveWatch(watch.ids.filter((x) => x !== id), `已移除 ${id} ${nameOf(id)}`);
+});
 
 // ---------- 事件 ----------
 document.addEventListener('click', (e) => {
@@ -459,6 +528,9 @@ async function load(first) {
     const r = await fetch(STATIC ? 'data/snapshot.json' : '/api/snapshot', STATIC ? { cache: 'no-cache' } : undefined);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     snap = await r.json();
+    // 自選股：本機版的訊號由伺服器算好放在快照裡；公開版快照沒有自選股，在瀏覽器用 data/stock/ 計算
+    try { await watch.load(); } catch (e) { console.warn('[watchlist]', e.message); }
+    if (STATIC) snap.signals = await watch.signals(nameOf);
     st.textContent = 'DATA OK'; st.className = 'pill ok';
     renderHeader(); renderSignals(); renderRanks(); renderTapes();
     intl.update(snap.intl ?? null); $('iTag').textContent = intl.tag();
@@ -466,7 +538,7 @@ async function load(first) {
     drawAll();
     if (!galaxy) { galaxy = new Galaxy($('cGalaxy'), $('gTip'), (id, name) => showStock(id, name), { holdings: !STATIC, loadHoldings: STATIC ? null : loadGalaxyHoldings }); galaxy.setPaused(view !== 'showcase'); }
     galaxy.setData(snap.stocks, snap.industries);
-    galaxy.setWatch(snap.signals.map((s) => ({ id: s.id, name: s.name })));
+    syncGalaxyWatch();
     if (first) {
       await probePortfolio();
       if (view === 'portfolio') loadPortfolio();

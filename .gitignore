@@ -21,5 +21,10 @@ portfolio*.json.bak
 broker-sources.json
 **/broker-sources.json
 
+# 自選股清單：本機版存在 watchlist.local.json（公開版存在各自瀏覽器的 localStorage）
+watchlist.local.json
+watchlist.local.json.*.tmp
+**/watchlist.local.json
+
 # 個人文件（券商同意書等），只留在本機
 docs/private/
