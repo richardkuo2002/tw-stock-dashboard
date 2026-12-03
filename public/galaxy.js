@@ -3,6 +3,7 @@
 import { pctColor, rgba, signed, rng, hash, clamp, lerp, easeInOut, TAU } from './viz/util.js';
 import { SphereMode } from './viz/sphere.js';
 import { PulseWallMode } from './viz/pulsewall.js';
+import { ChipsMode } from './viz/chips.js';
 
 const STRIDE = 5; // 每顆粒子輸出：x, y, depth(0 遠～1 近), scale, alpha
 const TRANS_MS = 2000, STAGGER = 0.38;
@@ -12,7 +13,7 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 export class Galaxy {
   constructor(canvas, tip, onPick) {
     this.cv = canvas; this.tip = tip; this.onPick = onPick;
-    this.modes = [new SphereMode(), new PulseWallMode()];
+    this.modes = [new SphereMode(), new PulseWallMode(), new ChipsMode()];
     const q = new URLSearchParams(location.search);
     const want = q.get('viz') ?? store.get('galaxy.mode');
     this.mi = Math.max(0, this.modes.findIndex((m) => m.id === want));
@@ -288,10 +289,12 @@ export class Galaxy {
       ctx.beginPath(); ctx.arc(x, y, 8, 0, TAU); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(x - 14, y); ctx.lineTo(x - 9, y); ctx.moveTo(x + 9, y); ctx.lineTo(x + 14, y); ctx.stroke();
       const tip = this.tip; tip.style.display = 'block';
-      tip.style.left = Math.max(4, Math.min(x + 16, this.w - 200)) + 'px';
-      tip.style.top = (y > this.h - 70 ? y - 54 : y + 20) + 'px';
       const extra = mode.describe ? mode.describe(p, near) : '';
       tip.innerHTML = `<b>${p.id} ${p.name}</b>　<span style="color:rgb(${p.rgb})">${signed(p.pct, 2)}</span><br><span class="dim">${p.ind} · 收 ${p.close} · ${(p.value / 1e8).toFixed(1)} 億${extra ? ' · ' + extra : ''}</span>`;
+      // 依提示框實際大小擺放（模式的 describe 可能多加幾行）
+      const tw = Math.max(200, tip.offsetWidth + 4), th = Math.max(50, tip.offsetHeight + 4);
+      tip.style.left = Math.max(4, Math.min(x + 16, this.w - tw)) + 'px';
+      tip.style.top = (y > this.h - th - 20 ? y - th : y + 20) + 'px';
     } else if (near === null) this.tip.style.display = 'none';
   }
 }
