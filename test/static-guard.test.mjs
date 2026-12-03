@@ -7,7 +7,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 const ROOT = new URL('../', import.meta.url).pathname;
-const PRIVATE_MODULES = ['lib/portfolio.mjs', 'lib/broker-sources.mjs'].map((p) => resolve(ROOT, p));
+const PRIVATE_MODULES = ['lib/portfolio.mjs', 'lib/broker-sources.mjs', 'lib/portfolio-edit.mjs'].map((p) => resolve(ROOT, p));
 
 // 收集一個模組（遞迴）用相對路徑 import 的所有本地檔案：靜態 import、export from、import('...')
 function localImports(entry, seen = new Set()) {
@@ -19,7 +19,7 @@ function localImports(entry, seen = new Set()) {
   return seen;
 }
 
-test('scripts/build-static.mjs 不會載入 lib/portfolio.mjs 或 lib/broker-sources.mjs', () => {
+test('scripts/build-static.mjs 不會載入 lib/portfolio.mjs、lib/broker-sources.mjs 或 lib/portfolio-edit.mjs', () => {
   const graph = localImports(resolve(ROOT, 'scripts/build-static.mjs'));
   assert.ok(graph.has(resolve(ROOT, 'lib/snapshot.mjs')), '應該找得到 build-static 的正常相依（確認掃描有效）');
   for (const p of PRIVATE_MODULES) assert.ok(!graph.has(p), `${p} 不能被靜態版建置載入`);
@@ -41,7 +41,7 @@ test('.gitignore 涵蓋設定檔、快取、成本基準、成交帳本與暫存
   const ignored = (f) => {
     try { execFileSync('git', ['check-ignore', '-q', '--no-index', f], { cwd: ROOT }); return true; } catch { return false; }
   };
-  for (const f of ['broker-sources.json', 'portfolio.json', 'portfolio.source-mybroker.json', 'portfolio.mybroker-cost.json', 'portfolio.mybroker-ledger.json', 'portfolio.source-mybroker.json.123.456.tmp']) {
+  for (const f of ['broker-sources.json', 'portfolio.json', 'portfolio.source-mybroker.json', 'portfolio.mybroker-cost.json', 'portfolio.mybroker-ledger.json', 'portfolio.source-mybroker.json.123.456.tmp', 'portfolio.json.bak', 'portfolio.mybroker-cost.json.bak']) {
     assert.ok(ignored(f), `${f} 應該被 .gitignore 忽略`);
   }
   assert.ok(!ignored('broker-sources.example.json'));

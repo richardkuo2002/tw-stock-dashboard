@@ -91,6 +91,7 @@ cp portfolio.example.json portfolio.json   # 再改成自己的持股
   - GitHub Pages 靜態版不會載入 `lib/portfolio.mjs`，前端偵測到靜態版就不顯示「我的持股」。
   - `scripts/build-static.mjs` 會在建置前掃描 `public/`、建置後掃描 `dist/`：出現 `portfolio*.json`、`api/` 目錄，或內容像持股資料（同一個物件有 `shares` 和 `cost`），建置就失敗。
   - `public/portfolio-test.html` 是本機測試頁，不會被放進靜態版。
+- 儀表板不會自己改寫你的持股檔。唯一的例外是有設定券商同步時，你在面板上按下「儲存」（填成本基準）或在確認框按「確定」（重複的那檔改用券商資料）；寫入前一定會先把原檔備份成 `.bak`，詳見 [docs/broker-sync.md](docs/broker-sync.md) 的〈在面板上填成本〉。
 
 ### 從券商 API 自動同步（選填）
 
