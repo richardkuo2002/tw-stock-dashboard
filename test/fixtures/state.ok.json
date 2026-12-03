@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "source": "mybroker",
+  "status": "ok",
+  "attemptAt": "2026-12-02T10:00:00+08:00",
+  "lastSuccessAt": "2026-12-02T10:00:00+08:00",
+  "tradeDate": "2026-12-02",
+  "account": "這個欄位不認得，應該被丟掉",
+  "warnings": [{ "id": "2603", "kind": "margin", "message": "偵測到融資部位，未計入" }],
+  "positions": [
+    { "id": "0050", "name": "範例ETF", "shares": 1500, "sharesYesterday": 1000, "refPrice": 72.1 },
+    { "id": "2330", "shares": 2000 }
+  ],
+  "fills": {
+    "2026-12-02": [
+      { "id": "0050", "side": "buy", "session": "regular", "qty": 500, "price": 72.35, "amount": 36175, "fee": 51, "tax": 0, "time": "09:50:32" }
+    ]
+  }
+}

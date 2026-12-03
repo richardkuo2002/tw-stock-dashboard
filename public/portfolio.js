@@ -35,6 +35,22 @@ function money(v, signed = false) {
   return `${s}${num(a)}`;
 }
 
+// 時間顯示：今天只顯示時分，其他天加上月日（台灣時間）
+const TPE = { timeZone: 'Asia/Taipei' };
+function when(iso) {
+  if (!iso) return '--';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '--';
+  const day = (x) => x.toLocaleDateString('en-CA', TPE);
+  const hm = d.toLocaleTimeString('en-GB', { ...TPE, hour: '2-digit', minute: '2-digit' });
+  if (day(d) === day(new Date())) return hm;
+  const md = d.toLocaleDateString('en-US', { ...TPE, month: '2-digit', day: '2-digit' });
+  return `${md} ${hm}`;
+}
+const KIND_TEXT = { network: '網路', auth: '登入', config: '設定', permission: '權限', internal: '程式內部' };
+const DISABLED_TITLE = { config: '連線設定錯誤', auth: '登入被拒', permission: 'API 權限無法使用', network: '網路錯誤', internal: '來源程式錯誤' };
+const REF_NOTE = '僅供參考，以證交所和櫃買中心的資料為準';
+
 function injectStyle() {
   if (document.getElementById('pf-style')) return;
   const st = document.createElement('style');
@@ -88,6 +104,29 @@ function injectStyle() {
 .pf-err h4 { color: var(--up); font: 600 13px var(--sans, sans-serif); margin-bottom: 6px; }
 .pf-err ul { margin: 6px 0 8px 18px; color: #eaf3ff; font-size: 11.5px; line-height: 1.6; }
 .pf-err p { color: var(--dim); font-size: 11px; }
+.pf-sync { flex: none; display: flex; flex-direction: column; gap: 4px; }
+.pf-sync-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; }
+.pf-sync-row .src { display: inline-flex; align-items: center; gap: 6px; color: #dbe7f7; }
+.pf-sync-row .pf-ref { margin-left: auto; }
+.pf-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+.pf-dot.g { background: var(--down, #20d68a); box-shadow: 0 0 6px var(--down, #20d68a); }
+.pf-dot.y { background: var(--amber, #ffc857); box-shadow: 0 0 6px var(--amber, #ffc857); }
+.pf-dot.r { background: var(--up, #ff4d5e); box-shadow: 0 0 6px var(--up, #ff4d5e); }
+.pf-dot.n { background: var(--dim, #5f7590); }
+.pf-ref { color: var(--dim); font-size: 10px; }
+.pf-box { padding: 4px 9px; border: 1px solid; font-size: 11px; line-height: 1.5; }
+.pf-box b { font-weight: 600; } .pf-box small { display: block; color: var(--dim); font-size: 10.5px; }
+.pf-box.y { border-color: rgba(255,200,87,.55); background: rgba(255,200,87,.06); } .pf-box.y b { color: var(--amber, #ffc857); }
+.pf-box.r { border-color: rgba(255,77,94,.6); background: rgba(255,77,94,.06); } .pf-box.r b { color: var(--up, #ff4d5e); }
+.pf-box.n { border-color: var(--pf-line2); background: rgba(95,117,144,.08); } .pf-box.n b { color: #b9c7da; }
+.pf-box ul { margin: 2px 0 0 16px; color: #dbe7f7; }
+.pf-note { font-size: 10.5px; color: var(--amber, #ffc857); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-note.dim { color: var(--dim); }
+.pf-sync-btn { font: 400 10px var(--mono, monospace); color: var(--cyan, #3ee8ff); background: transparent; border: 1px solid rgba(62,232,255,.45); padding: 1px 8px; cursor: pointer; }
+.pf-sync-btn:hover:not(:disabled) { background: rgba(62,232,255,.1); }
+.pf-sync-btn:disabled { color: var(--dim); border-color: var(--pf-line2); cursor: default; }
+.pf-table td .tg { margin-left: 4px; font-size: 9px; color: #9fb3cc; border: 1px solid var(--pf-line2); padding: 0 3px; }
+.pf-table td .tbd { font-size: 10px; color: var(--amber, #ffc857); border: 1px dashed rgba(255,200,87,.6); padding: 0 3px; }
 @keyframes pfIn { from { opacity: 0; transform: translateX(8px); } }
 @media (max-width: 760px) { .pf-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pf-body { grid-template-columns: 1fr; } .pf-side { max-height: 260px; } }
 `;
@@ -121,6 +160,87 @@ function renderError(body, status) {
   </div></div>`;
 }
 
+// 按下「立即同步」後在畫面上倒數用：id → { until（冷卻結束的時間） }
+const cooldowns = new Map();
+let pollTimer = null;
+let tickTimer = null;
+let autoTimer = null;
+
+function syncButton(id, s) {
+  if (!s.trigger) return '';
+  const left = Math.max(s.trigger.cooldownLeftSec ?? 0, Math.ceil(((cooldowns.get(id)?.until ?? 0) - Date.now()) / 1000));
+  if (s.trigger.syncing) return `<button class="pf-sync-btn" disabled>同步中…</button>`;
+  if (left > 0) return `<button class="pf-sync-btn" data-pf-sync="${esc(id)}" data-pf-cd="${Date.now() + left * 1000}" disabled>立即同步（${left} 秒）</button>`;
+  return `<button class="pf-sync-btn" data-pf-sync="${esc(id)}" title="請來源程式現在再同步一次">⟳ 立即同步</button>`;
+}
+
+function syncResult(s) {
+  const r = s.trigger?.result;
+  if (!r || s.trigger.syncing) return '';
+  if (r.ok) return `<span class="pf-note dim">立即同步完成（${esc(when(r.at))}）</span>`;
+  return `<span class="pf-note">立即同步沒有完成：${esc(r.message)}</span>`;
+}
+
+function syncRow(id, s, ref = '') {
+  const L = esc(s.label);
+  const last = when(s.lastSuccessAt);
+  const err = s.error ?? {};
+  const code = err.code ? `（${esc(err.code)}）` : '';
+  const msg = err.message ? `<small>${esc(err.message)}</small>` : '';
+  const tail = `${syncButton(id, s)}${syncResult(s)}`;
+  const pe = s.pullError;
+  switch (s.health) {
+    case 'ok':
+      return `<div class="pf-sync-row"><span class="src"><span class="pf-dot g"></span>${L}同步 ${esc(last)}</span>${tail}${ref}</div>`;
+    case 'stale':
+      return `<div class="pf-sync-row"><span class="src" title="最後一次嘗試：${esc(when(s.attemptAt))}"><span class="pf-dot y"></span>${L}資料是 ${esc(last)} 的</span>${tail}${ref}</div>`;
+    case 'never':
+      return `<div class="pf-sync-row"><span class="src"><span class="pf-dot n"></span><span class="dim">尚未取得${L}持股，目前只顯示手動持股</span></span>${tail}${s.status === 'error' && err.message ? `<span class="pf-note dim">來源程式回報：${esc(err.message)}，會自動重試</span>` : ''}${ref}</div>`;
+    case 'retrying':
+      return `<div class="pf-box y"><b>${L}同步暫時失敗（${esc(KIND_TEXT[err.kind] ?? '未知原因')}）${code}</b>，會自動重試，最後成功 ${esc(last)} ${tail}${msg}</div>`;
+    case 'disabled':
+      return `<div class="pf-box r"><b>${L}同步失敗：${esc(DISABLED_TITLE[err.kind] ?? '已停用')}${code}</b> ${tail}${msg}<small>來源程式已停止重試，處理完後請依來源程式的方式解除停用。${s.hasData ? `下面顯示的是 ${esc(last)} 的資料。` : ''}</small></div>`;
+    case 'blocked':
+      return `<div class="pf-box r"><b>${L}同步程式已停止${code}</b> ${tail}${msg}<small>這通常是來源程式被修改或和券商元件不相容，不會自動重試。${s.hasData ? `下面顯示的是 ${esc(last)} 的資料。` : ''}</small></div>`;
+    case 'unreachable':
+      return `<div class="pf-box n" title="${esc(pe?.message ?? '')}"><b>無法連到${L}的來源</b>，${s.hasData ? `顯示的是上次取得的資料（${esc(last)}）` : `尚未取得${L}持股`} ${tail}<small>最後一次嘗試 ${esc(when(pe?.at))}；連線恢復後會自動更新。</small></div>`;
+    case 'invalid':
+      return `<div class="pf-box r"><b>${L}的資料格式不對，這次的資料沒有採用</b> ${tail}<small>${esc(pe?.message ?? '')}</small>${pe?.details?.length ? `<ul>${pe.details.slice(0, 5).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${s.hasData ? `<small>顯示的是上次取得的資料（${esc(last)}）。</small>` : ''}</div>`;
+    default:
+      return '';
+  }
+}
+
+function renderSync(d) {
+  if (!d.sync) return '';
+  const n = d.notices ?? {};
+  const REF = `<span class="pf-ref">ⓘ ${REF_NOTE}</span>`;
+  let refUsed = false;
+  const rows = Object.entries(d.sync).map(([id, s]) => {
+    const inline = !refUsed && ['ok', 'stale', 'never'].includes(s.health);
+    if (inline) refUsed = true;
+    return syncRow(id, s, inline ? REF : '');
+  }).join('');
+  const out = [];
+  const note = (text, cls = '', title = '') => `<div class="pf-note ${cls}" title="${esc(title ? `${text}\n${title}` : text)}">${esc(text)}</div>`;
+  if (n.configErrors?.length) out.push(`<div class="pf-box r"><b>broker-sources.json 有 ${n.configErrors.length} 個地方要修正</b>（有問題的來源已略過）<ul>${n.configErrors.slice(0, 6).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`);
+  for (const w of n.warnings ?? []) out.push(note(`⚠ ${w.label}：${w.message || w.kind}${w.id ? `（${w.id}）` : ''}，未計入`));
+  for (const x of n.duplicates ?? []) out.push(note(`⚠ 這幾檔${x.label}已經有了：${x.ids.join('、')}。portfolio.json 只放其他券商的持股，確認後請刪除或搬到成本基準檔（目前兩邊合併計算）`));
+  for (const x of n.soldOut ?? []) out.push(note(`成本基準檔裡的 ${x.ids.join('、')} 在${x.label}庫存裡沒有，視為已賣光、未計入，可以刪除那幾筆`, 'dim', x.file));
+  for (const x of n.costErrors ?? []) out.push(`<div class="pf-box r" title="${esc([x.file, ...x.details].join('\n'))}"><b>${esc(x.label)}的成本基準檔格式有誤</b>，這個來源的持股成本先標「待確認」<small>${esc(x.details?.[0] ?? x.message)}</small></div>`);
+  const unk = d.totals?.unknownCost ?? [];
+  if (unk.length) {
+    const files = Object.values(d.sync).map((s) => s.costFile).filter(Boolean).join('、');
+    out.push(note(`成本待確認：${unk.join('、')}（只算市值，不算進總成本與損益）。請到成本基準檔補上或修正起始成本`, '', `成本基準檔：${files}`));
+  }
+  return `<div class="pf-sync">${rows}${refUsed ? '' : `<div class="pf-ref">ⓘ ${REF_NOTE}</div>`}${out.join('')}</div>`;
+}
+
+function tagsOf(h, d) {
+  if (!d.sync) return '';
+  return (h.sources ?? []).map((src) => `<span class="tg">${esc(src === 'manual' ? '手動' : d.sync[src]?.label ?? '同步')}</span>`).join('');
+}
+
 function render(d) {
   const t = d.totals;
   const colorOf = new Map();
@@ -139,14 +259,14 @@ function render(d) {
   }).join('');
 
   const rows = d.holdings.map((h, i) => {
-    const lotTip = h.lots.map((l) => `${l.date ?? '日期未填'}　${lotsText(l.shares)} @ ${l.cost}${l.note ? `　${l.note}` : ''}`).join('\n');
-    const tip = `${h.id} ${h.name}\n${lotTip}\n\n買進成本（含手續費）${num(h.costBasis)}\n賣出手續費 ${num(h.sellFee)}、證交稅 ${num(h.sellTax)}（${+(h.taxRate * 100).toFixed(4)}%）\n賣出後淨得 ${num(h.netValue)}${h.priceSource === 'history' ? `\n※ 收盤價取自個股日線（${h.priceDate}）` : ''}`;
+    const lotTip = h.lots.map((l) => `${l.date ?? '日期未填'}　${lotsText(l.shares)} @ ${Number.isFinite(l.cost) ? price(l.cost) : '成本待確認'}${l.note ? `　${l.note}` : ''}`).join('\n');
+    const tip = `${h.id} ${h.name}\n${lotTip}\n\n買進成本（含手續費）${h.costStatus === 'unknown' ? '待確認' : num(h.costBasis)}\n賣出手續費 ${num(h.sellFee)}、證交稅 ${num(h.sellTax)}（${+(h.taxRate * 100).toFixed(4)}%）\n賣出後淨得 ${num(h.netValue)}${h.priceSource === 'history' ? `\n※ 收盤價取自個股日線（${h.priceDate}）` : ''}`;
     const sc = h.signal?.score;
     const chk = h.signal ? Object.entries(h.signal.checks).filter(([, v]) => v).map(([k]) => SIGNAL_LABELS[k]).join('、') || '無' : '';
     return `<tr data-pf-id="${esc(h.id)}" data-pf-name="${esc(h.name)}" title="${esc(tip)}" class="${selected === h.id ? 'on' : ''}" style="animation-delay:${i * 35}ms">
-      <td><span class="sw" style="background:${colorOf.get(h.id)}"></span><b>${esc(h.id)}</b>${h.name !== h.id ? `<span class="nm">${esc(h.name)}</span>` : ''}${h.etf ? '<span class="etf">ETF</span>' : ''}</td>
+      <td><span class="sw" style="background:${colorOf.get(h.id)}"></span><b>${esc(h.id)}</b>${h.name !== h.id ? `<span class="nm">${esc(h.name)}</span>` : ''}${h.etf ? '<span class="etf">ETF</span>' : ''}${tagsOf(h, d)}</td>
       <td>${lotsText(h.shares)}</td>
-      <td>${price(h.avgCost)}</td>
+      <td>${h.costStatus === 'unknown' ? '<span class="tbd" title="成本待確認：只算市值，不算進損益">待確認</span>' : price(h.avgCost)}</td>
       <td class="pf-big">${price(h.close)}</td>
       <td class="pf-big">${num(h.marketValue)}</td>
       <td class="${cls(h.pnl)}">${sgn(h.pnl)}</td>
@@ -161,13 +281,14 @@ function render(d) {
   const feeNote = `損益為「現在全部賣出後的淨損益」：已扣買進與賣出手續費 ${rate(d.fees.fee)}、證交稅 ${rate(d.fees.tax)}（ETF ${rate(d.fees.etfTax)}），未計券商折扣與最低手續費`;
 
   root.innerHTML = `<div class="pf">
+    ${renderSync(d)}
     <div class="pf-sum">
       <div class="pf-stat"><label>總市值</label><b>${money(t.marketValue)}</b><i>${t.count} 檔 · ${t.lots} 筆</i></div>
-      <div class="pf-stat"><label>總成本（含手續費）</label><b>${money(t.costBasis)}</b><i>買進金額 ${money(t.buyAmount)}</i></div>
+      <div class="pf-stat"><label>總成本（含手續費）</label><b>${money(t.costBasis)}</b><i>${t.unknownCost?.length ? `另 ${t.unknownCost.length} 檔成本待確認` : `買進金額 ${money(t.buyAmount)}`}</i></div>
       <div class="pf-stat"><label>未實現損益（賣出淨額）</label><b class="${cls(t.pnl)}">${money(t.pnl, true)}</b><i>淨得 ${money(t.netValue)}</i></div>
       <div class="pf-stat"><label>報酬率</label><b class="${cls(t.ret)}">${pct(t.ret)}</b><i>扣除交易成本後</i></div>
       <div class="pf-stat"><label>今日損益</label><b class="${cls(t.dayPnl)}">${money(t.dayPnl, true)}</b><i class="${cls(t.dayPct)}">${Number.isFinite(t.dayPct) ? sgn(t.dayPct, 2) + '%' : '--'} · ${esc(d.dataDate ?? '--')}</i></div>
-      <button class="pf-btn" data-pf="reload" title="重新讀取 portfolio.json">⟳ 重新讀取</button>
+      <button class="pf-btn" data-pf="reload" title="${d.sync ? '重新讀取 portfolio.json 和券商同步的資料' : '重新讀取 portfolio.json'}">⟳ 重新讀取</button>
     </div>
     <div class="pf-body">
       <div class="pf-table"><table>
@@ -189,14 +310,48 @@ function render(d) {
       </div>
     </div>
     <div class="pf-foot">
-      <span class="lock">🔒 持股資料只存在這台電腦的 portfolio.json，不會上傳</span>
+      <span class="lock">${d.sync ? '🔒 持股資料只存在這台電腦（portfolio.json 與券商同步快取），不會上傳' : '🔒 持股資料只存在這台電腦的 portfolio.json，不會上傳'}</span>
       <span>${esc(feeNote)}</span>
       ${d.unpriced.length ? `<span class="up">⚠ 找不到收盤價：${esc(d.unpriced.join('、'))}（未計入總計）</span>` : ''}
     </div>
   </div>`;
+  scheduleSync(d);
+}
+
+// 有券商來源時：每 60 秒重新讀一次；有來源在同步中時每 5 秒讀一次；按鈕冷卻每秒倒數
+function scheduleSync(d) {
+  clearTimeout(pollTimer); pollTimer = null;
+  if (!d.sync) return;
+  const syncing = Object.values(d.sync).some((s) => s.trigger?.syncing);
+  if (syncing) pollTimer = setTimeout(refresh, 5000);
+  autoTimer ??= setInterval(() => { if (root?.isConnected && root.offsetParent !== null) refresh(); }, 60_000);
+  tickTimer ??= setInterval(() => {
+    if (!root) return;
+    for (const b of root.querySelectorAll('[data-pf-cd]')) {
+      const left = Math.ceil((Number(b.dataset.pfCd) - Date.now()) / 1000);
+      if (left > 0) b.textContent = `立即同步（${left} 秒）`;
+      else { b.removeAttribute('data-pf-cd'); b.disabled = false; b.textContent = '⟳ 立即同步'; b.title = '請來源程式現在再同步一次'; }
+    }
+  }, 1000);
+}
+
+async function syncNow(id, btn) {
+  btn.disabled = true;
+  btn.textContent = '同步中…';
+  try {
+    const r = await fetch(`/api/broker-sources/${encodeURIComponent(id)}/sync`, { method: 'POST', headers: { 'X-TW-Deck': '1' } });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 429 && body.retryAfter) cooldowns.set(id, { until: Date.now() + body.retryAfter * 1000 });
+    else if (!r.ok) btn.title = body.error ?? `HTTP ${r.status}`;
+  } catch (e) {
+    btn.title = e.message;
+  }
+  refresh();
 }
 
 function onClick(e) {
+  const sb = e.target.closest('[data-pf-sync]');
+  if (sb && !sb.disabled) { syncNow(sb.dataset.pfSync, sb); return; }
   const b = e.target.closest('[data-pf="reload"]');
   if (b) { refresh(); return; }
   const el = e.target.closest('[data-pf-id]');

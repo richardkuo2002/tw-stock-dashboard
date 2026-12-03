@@ -1,6 +1,10 @@
 # 台股戰情室 // TW-QUANT DECK
 
-科幻風格的台股盤後儀表板，全部使用真實公開資料，不需要安裝任何套件（只要 Node.js 20 以上）。
+台股盤後儀表板：大盤、三大法人、產業輪動、國際連動和自選股訊號集中在同一個畫面，全部使用真實公開資料，不需要安裝任何套件（只要 Node.js 20 以上）。
+
+線上版（每個交易日收盤後自動更新）：<https://richardkuo2002.github.io/tw-stock-dashboard/>
+
+![台股戰情室整體畫面](docs/images/overview.png)
 
 ```bash
 node server.mjs
@@ -22,6 +26,13 @@ node server.mjs
 ## 中間主面板與國際連動
 
 畫面中間最大的區塊是有分頁的主面板：「國際連動」（預設）、「我的持股」（只在本機、有持股檔時出現）、「展示模式」（市場星系，可以輪播：星系球、脈波牆，以及三種分析模式：類股輪動圖、連動分群加脫隊訊號、籌碼三維空間）。
+
+### 展示模式的三種分析圖
+
+| 類股輪動圖（`viz=rrg`） | 連動分群＋脫隊訊號（`viz=cluster`） | 籌碼三維空間（`viz=chips`） |
+|---|---|---|
+| ![類股輪動圖](docs/images/rrg.png) | ![連動分群與脫隊訊號](docs/images/cluster.png) | ![籌碼三維空間](docs/images/chips.png) |
+| 橫軸是相對大盤的強度，縱軸是強度的變化。右上「領先」代表比大盤強而且還在加速，尾巴是最近 10 天的軌跡。 | 扣掉大盤影響後，走勢越像的股票靠得越近，自動分成 20 群。黃框是「脫隊股」：今天和同群反方向。 | 三個軸是外資買超、投信買超、20 日量比。左上列出「土洋同買＋量增」的股票。 |
 
 - 網址參數 `?view=intl|portfolio|showcase` 指定開場分頁，例如 `/?view=showcase&viz=rrg&auto=0`。星系的 `?viz=`（`sphere`、`wall`、`rrg`、`cluster`、`chips`）、`&auto=` 照常可用。
 - 展示模式的「全螢幕」按鈕會把星系放大到整個畫面方便錄影，按 Esc 或再按一次回來。切到其他分頁時星系會停止繪圖。
@@ -80,6 +91,12 @@ cp portfolio.example.json portfolio.json   # 再改成自己的持股
   - GitHub Pages 靜態版不會載入 `lib/portfolio.mjs`，前端偵測到靜態版就不顯示「我的持股」。
   - `scripts/build-static.mjs` 會在建置前掃描 `public/`、建置後掃描 `dist/`：出現 `portfolio*.json`、`api/` 目錄，或內容像持股資料（同一個物件有 `shares` 和 `cost`），建置就失敗。
   - `public/portfolio-test.html` 是本機測試頁，不會被放進靜態版。
+
+### 從券商 API 自動同步（選填）
+
+如果你有自己券商的 API，可以寫一支「來源程式」輸出通用格式的 `state.json`，儀表板會依本機的 `broker-sources.json`（用受限 SSH 金鑰或讀本機檔案）取得股數，和 `portfolio.json` 合併顯示，成本由「起始成本＋成交帳本」推算。儀表板不內建任何券商的程式。格式、設定、成本算法和畫面狀態見 [docs/broker-sync.md](docs/broker-sync.md)（JSON Schema：[docs/broker-sync.schema.json](docs/broker-sync.schema.json)，設定範例：`broker-sources.example.json`）。沒有 `broker-sources.json` 時行為和上面完全一樣。
+
+測試：`npm test`（`node --test`）。
 
 ## 限制
 

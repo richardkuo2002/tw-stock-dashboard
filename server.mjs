@@ -16,7 +16,8 @@ if (existsSync(envFile)) {
 const { buildSnapshot } = await import('./lib/snapshot.mjs');
 const { stockHistory } = await import('./lib/sources.mjs');
 const { signalsFor } = await import('./lib/snapshot.mjs');
-const { loadPortfolio, computePortfolio, PortfolioError } = await import('./lib/portfolio.mjs');
+const { loadAllHoldings, computePortfolio, PortfolioError } = await import('./lib/portfolio.mjs');
+const { loadSourcesConfig, triggerSync, TriggerError } = await import('./lib/broker-sources.mjs');
 const { getHistory } = await import('./lib/history.mjs');
 
 const config = JSON.parse(await readFile(new URL('./config.json', import.meta.url), 'utf8'));
@@ -42,14 +43,16 @@ const send = (res, code, body, type = 'application/json; charset=utf-8') => {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
 
+// 擋掉 DNS rebinding：Host 必須是本機名稱，其他網站的網頁就算騙瀏覽器連到 127.0.0.1 也拿不到持股
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+const isLocalHost = (req) => LOCAL_HOSTS.includes((req.headers.host ?? '').replace(/:\d+$/, ''));
+
 // 我的持股：每次都重新讀檔，改完 portfolio.json 重新整理就生效
 async function portfolioApi(req, res) {
-  // 擋掉 DNS rebinding：Host 必須是本機名稱，其他網站的網頁就算騙瀏覽器連到 127.0.0.1 也拿不到持股
-  const host = (req.headers.host ?? '').replace(/:\d+$/, '');
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return send(res, 403, { error: '持股資料只開放本機（localhost）讀取' });
-  let lots;
+  if (!isLocalHost(req)) return send(res, 403, { error: '持股資料只開放本機（localhost）讀取' });
+  let lots, sync, notices;
   try {
-    lots = await loadPortfolio();
+    ({ lots, sync, notices } = await loadAllHoldings());
   } catch (e) {
     if (!(e instanceof PortfolioError)) throw e;
     return send(res, e.code === 'missing' ? 404 : 422, { error: e.message, code: e.code, details: e.details });
@@ -59,7 +62,32 @@ async function portfolioApi(req, res) {
   const hist = {};
   await Promise.all(ids.map(async (id) => { try { hist[id] = await stockHistory(id); } catch {} }));
   const signalOf = (h, name) => { try { return signalsFor(h, name); } catch { return null; } };
-  return send(res, 200, { ...computePortfolio(lots, s, hist, signalOf), snapshotAt: s?.generatedAt ?? null });
+  const body = { ...computePortfolio(lots, s, hist, signalOf), snapshotAt: s?.generatedAt ?? null };
+  // 有設定券商來源時才多 sync／notices 兩個區塊；沒設定時回應和以前一樣
+  if (sync) Object.assign(body, { sync, notices });
+  return send(res, 200, body);
+}
+
+// 立即同步：POST /api/broker-sources/<id>/sync
+// 只接受本機 Host、只接受 POST，而且要帶自訂標頭 X-TW-Deck（其他網站的網頁送不出這個標頭，避免被跨站觸發）。
+// 只會執行設定檔裡那個來源的 trigger（受限金鑰，不帶任何指令內容），不接受任何參數。
+async function brokerSyncApi(req, res, id) {
+  if (!isLocalHost(req)) return send(res, 403, { error: '只開放本機（localhost）' });
+  if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { error: '只接受 POST' }); }
+  const origin = req.headers.origin;
+  if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin)) return send(res, 403, { error: '只開放本機網頁觸發' });
+  if (req.headers['x-tw-deck'] !== '1') return send(res, 403, { error: '缺少 X-TW-Deck 標頭' });
+  const cfg = await loadSourcesConfig();
+  const src = cfg?.sources.find((x) => x.id === id && x.enabled);
+  if (!src) return send(res, 404, { error: '沒有這個同步來源' });
+  try {
+    triggerSync(src).catch((e) => console.error('[broker-sync]', e.message));
+  } catch (e) {
+    if (!(e instanceof TriggerError)) throw e;
+    if (e.retryAfter) res.setHeader('Retry-After', String(e.retryAfter));
+    return send(res, e.status, { error: e.message, retryAfter: e.retryAfter ?? null });
+  }
+  return send(res, 202, { ok: true, syncing: true, cooldownSec: src.trigger.cooldownSec, waitSec: src.trigger.waitSec });
 }
 
 createServer(async (req, res) => {
@@ -67,6 +95,8 @@ createServer(async (req, res) => {
   try {
     if (url.pathname === '/api/snapshot') return send(res, 200, await getSnapshot());
     if (url.pathname === '/api/portfolio') return await portfolioApi(req, res);
+    const bs = url.pathname.match(/^\/api\/broker-sources\/([a-z0-9-]{1,32})\/sync$/);
+    if (bs) return await brokerSyncApi(req, res, bs[1]);
     // 全市場歷史衍生資料（類股輪動、相關分群、籌碼）；第一次會在背景補 70 天，期間回傳 status.ready=false
     if (url.pathname === '/api/history') return send(res, 200, await getHistory());
     const m = url.pathname.match(/^\/api\/stock\/(\d{4,6}[A-Z]?)$/);

@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # 沒有相依套件，不用 npm ci。隱私掃描需要的禁用字清單只在本機（docs/private/），CI 上會自動跳過那一項
+      - name: Syntax check
+        run: for f in server.mjs lib/*.mjs scripts/*.mjs public/*.js public/viz/*.js; do node --check "$f" || exit 1; done
+      - name: Tests
+        run: node --test

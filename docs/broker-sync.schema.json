@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/richardkuo2002/tw-stock-dashboard/docs/broker-sync.schema.json",
+  "title": "券商同步：通用持股格式（schema 1）",
+  "description": "來源程式輸出的 state.json。說明見 docs/broker-sync.md。儀表板只保留這裡列出的欄位，其他欄位一律丟掉。",
+  "type": "object",
+  "required": ["schema", "source", "status", "attemptAt", "lastSuccessAt", "positions"],
+  "properties": {
+    "schema": { "const": 1, "description": "格式版本，目前只有 1" },
+    "source": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$", "description": "來源代號，必須和 broker-sources.json 的 id 一致" },
+    "status": { "enum": ["ok", "error", "disabled", "blocked"], "description": "ok 成功；error 暫時失敗會重試；disabled 認證或設定錯誤、已停止重試；blocked 來源程式自我檢查沒過、已停止" },
+    "attemptAt": { "$ref": "#/$defs/time", "description": "最後一次嘗試同步的時間" },
+    "lastSuccessAt": { "oneOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }], "description": "最後一次成功的時間；從沒成功過是 null" },
+    "tradeDate": { "$ref": "#/$defs/date" },
+    "positions": {
+      "type": "array",
+      "description": "完整的現股庫存（只含現股，不含融資融券）。失敗時保留上一次成功的內容",
+      "items": {
+        "type": "object",
+        "required": ["id", "shares"],
+        "properties": {
+          "id": { "$ref": "#/$defs/stockId" },
+          "shares": { "type": "integer", "minimum": 1, "description": "股數（單位：股，1 張 = 1000 股）" },
+          "name": { "type": "string", "maxLength": 40 },
+          "sharesYesterday": { "type": "integer", "minimum": 0 },
+          "refPrice": { "type": "number", "exclusiveMinimum": 0, "description": "參考價（例如昨收），只拿來交叉檢查" }
+        }
+      }
+    },
+    "fills": {
+      "type": "object",
+      "description": "最近幾個交易日的成交，key 是日期。儀表板會併入本機的成交帳本，用來推算成本",
+      "propertyNames": { "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["id", "side", "qty", "price"],
+          "properties": {
+            "id": { "$ref": "#/$defs/stockId" },
+            "side": { "enum": ["buy", "sell"] },
+            "qty": { "type": "integer", "minimum": 1, "description": "成交股數（單位：股）" },
+            "price": { "type": "number", "exclusiveMinimum": 0 },
+            "amount": { "type": "number", "minimum": 0, "description": "價金；沒填時用 qty × price" },
+            "fee": { "type": "number", "minimum": 0, "description": "實際手續費；沒填時用公定費率估算" },
+            "tax": { "type": "number", "minimum": 0, "description": "實際交易稅" },
+            "time": { "type": "string", "pattern": "^\\d{2}:\\d{2}(:\\d{2})?$" },
+            "session": { "type": "string", "pattern": "^[a-zA-Z]{1,20}$", "description": "例如 regular、oddLot、afterHours" }
+          }
+        }
+      }
+    },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "code": { "type": ["string", "number"], "description": "來源程式自己的錯誤碼，畫面會照原樣顯示" },
+            "kind": { "enum": ["network", "auth", "config", "permission", "internal"] },
+            "message": { "type": "string", "maxLength": 200, "description": "給人看的說明，寫清楚要去哪裡處理。不要放券商回傳的原文（可能夾帶帳號）" }
+          }
+        }
+      ]
+    },
+    "warnings": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "#/$defs/stockId" },
+          "kind": { "type": "string", "pattern": "^[a-z][a-z-]{0,19}$", "description": "例如 margin（融資）、short（融券）、skipped" },
+          "message": { "type": "string", "maxLength": 200 }
+        }
+      }
+    },
+    "disclaimer": { "type": "string", "description": "儀表板接受但不儲存、不顯示" },
+    "vendorVersion": { "type": "string", "description": "儀表板接受但不儲存" },
+    "program": {
+      "type": "object",
+      "properties": { "version": { "type": "string" }, "hash": { "type": "string" } }
+    }
+  },
+  "$defs": {
+    "time": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})$", "description": "ISO 8601，必須含時區" },
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "stockId": { "type": "string", "pattern": "^\\d{4,6}[A-Z]?$" }
+  }
+}
