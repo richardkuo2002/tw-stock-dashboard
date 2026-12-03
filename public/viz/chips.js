@@ -25,8 +25,9 @@ export class ChipsMode {
   legend = '大小＝成交值 · 外圈：金＝法人連買 ≥5 天、藍＝連賣 · 淡點＝成交值太小';
   rotate = true; pitch = 0.38; stockLabels = 6;
 
-  setData(pts) {
-    this.pts = pts;
+  // ctx.names：展示模式的產業篩選；有篩選時 pts 只有選定產業的股票，左上清單也只列這些
+  setData(pts, industries, ctx) {
+    this.pts = pts; this.filtered = !!ctx?.names;
     this.h = undefined; // 下一幀重新對應
     this.wp = new Float32Array(pts.length * 3); // 目前世界座標（平滑移動到目標）
     this.tp = new Float32Array(pts.length * 3); // 目標世界座標
@@ -59,7 +60,8 @@ export class ChipsMode {
     const fx = (r) => r[ix.foreign20] / (r[ix.avgVal20] * 20), tx = (r) => r[ix.trust20] / (r[ix.avgVal20] * 20);
     const liquid = (r) => r && r[ix.avgVal20] >= LIQUID && Number.isFinite(fx(r)) && Number.isFinite(tx(r));
     const qa = (arr) => { const a = arr.map(Math.abs).filter(Number.isFinite).sort((x, y) => x - y); return a.length ? Math.max(a[Math.floor(Q * (a.length - 1))], 0.005) : 0.1; };
-    const L = rows.filter(liquid);
+    // 軸的刻度一律用全市場流動股算，篩選前後同一檔股票的位置不變，比較得起來
+    const L = (this.filtered ? h.stocks : rows).filter(liquid);
     this.Rx = qa(L.map(fx)); this.Rz = qa(L.map(tx));
     const buys = [], sells = [];
     rows.forEach((r, i) => {
