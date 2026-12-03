@@ -1,4 +1,5 @@
 import { Galaxy } from './galaxy.js';
+import { IntlPanel } from './intl.js';
 
 const $ = (id) => document.getElementById(id);
 const C = { cyan: '#3ee8ff', violet: '#a68bff', amber: '#ffc857', up: '#ff4d5e', down: '#20d68a', dim: '#5f7590', line: '#18263a', text: '#c9d6e8' };
@@ -356,8 +357,79 @@ $('cHeat').addEventListener('mousemove', (e) => {
 });
 $('cHeat').addEventListener('mouseleave', () => ($('hTip').style.display = 'none'));
 
-function drawAll() { drawSpark(); drawInst(); drawMargin(); drawDist(); drawKline(); drawHeat(); }
+function drawAll() { drawSpark(); drawInst(); drawMargin(); drawDist(); drawKline(); drawHeat(); intl.draw(); }
 let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { drawAll(); galaxy?.resize(); }, 120); });
+
+// ---------- 中間主面板：國際連動／我的持股／展示模式 ----------
+const intl = new IntlPanel(document.querySelector('.v-intl'));
+const mainPanel = $('mainPanel');
+const VIEWS = ['intl', 'portfolio', 'showcase'];
+const tabBtn = (v) => mainPanel.querySelector(`.mtabs button[data-view="${v}"]`);
+let view = null;
+
+// 我的持股：只在本機 server 版、而且 public/portfolio.js 存在時才顯示分頁；
+// 切過去時才動態載入，mount() 回傳 false（沒有持股檔）就把分頁藏起來。
+const portfolio = { mod: null, state: STATIC ? 'off' : 'unknown', loading: null };
+function hidePortfolio(why) {
+  portfolio.state = 'off';
+  tabBtn('portfolio').hidden = true;
+  if (why) console.info('[portfolio]', why);
+  if (view === 'portfolio') setView('intl');
+}
+async function probePortfolio() {
+  if (portfolio.state !== 'unknown') return;
+  try {
+    const r = await fetch('portfolio.js', { method: 'HEAD', cache: 'no-cache' });
+    if (!r.ok) return hidePortfolio();
+    portfolio.state = 'available';
+    tabBtn('portfolio').hidden = false;
+  } catch { hidePortfolio(); }
+}
+function loadPortfolio() {
+  portfolio.loading ??= (async () => {
+    try {
+      const mod = await import('./portfolio.js');
+      const ok = await mod.mount($('portfolioView'), { snap, showStock });
+      if (ok === false) return hidePortfolio('沒有持股資料，隱藏分頁');
+      portfolio.mod = mod; portfolio.state = 'mounted';
+    } catch (e) { hidePortfolio('載入失敗：' + e.message); }
+  })();
+  return portfolio.loading;
+}
+
+function setView(v) {
+  if (!VIEWS.includes(v) || (v === 'portfolio' && portfolio.state === 'off')) v = 'intl';
+  if (v === view) return;
+  if (view === 'showcase') exitFullscreen();
+  view = v;
+  for (const x of VIEWS) { mainPanel.classList.toggle('on-' + x, x === v); tabBtn(x).classList.toggle('on', x === v); tabBtn(x).setAttribute('aria-selected', x === v); }
+  galaxy?.setPaused(v !== 'showcase'); // 看不到星系時停止繪圖
+  if (v === 'intl') intl.draw();
+  if (v === 'portfolio' && snap && portfolio.state !== 'mounted') loadPortfolio();
+}
+mainPanel.querySelector('.mtabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-view]'); if (b) setView(b.dataset.view); });
+
+// 展示模式全螢幕：星系放大到整個畫面方便錄影；Esc 或再按一次回來
+let realFs = false;
+function enterFullscreen() {
+  document.body.classList.add('fs-showcase'); $('fsBtn').textContent = '✕ 離開全螢幕';
+  realFs = false;
+  mainPanel.requestFullscreen?.().then(() => { realFs = true; }).catch(() => {});
+  requestAnimationFrame(() => galaxy?.resize());
+}
+function exitFullscreen() {
+  if (!document.body.classList.contains('fs-showcase')) return;
+  document.body.classList.remove('fs-showcase'); $('fsBtn').textContent = '⛶ 全螢幕';
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  realFs = false;
+  requestAnimationFrame(() => { galaxy?.resize(); drawAll(); });
+}
+$('fsBtn').addEventListener('click', () => (document.body.classList.contains('fs-showcase') ? exitFullscreen() : enterFullscreen()));
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') exitFullscreen(); });
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) { galaxy?.resize(); return; }
+  if (realFs) exitFullscreen(); // 瀏覽器自己用 Esc 離開全螢幕時，版面一起還原
+});
 
 setInterval(() => {
   $('clock').textContent = new Date().toLocaleTimeString('zh-TW', { hour12: false, timeZone: 'Asia/Taipei' });
@@ -375,15 +447,23 @@ async function load(first) {
     snap = await r.json();
     st.textContent = 'DATA OK'; st.className = 'pill ok';
     renderHeader(); renderSignals(); renderRanks(); renderTapes();
+    intl.update(snap.intl ?? null); $('iTag').textContent = intl.tag();
     if (first) showIndex('TAIEX'); else if (kState.key === 'TAIEX' || kState.key === 'TPEx') showIndex(kState.key);
     drawAll();
-    if (!galaxy) galaxy = new Galaxy($('cGalaxy'), $('gTip'), (id, name) => showStock(id, name));
+    if (!galaxy) { galaxy = new Galaxy($('cGalaxy'), $('gTip'), (id, name) => showStock(id, name)); galaxy.setPaused(view !== 'showcase'); }
     galaxy.setData(snap.stocks, snap.industries);
+    if (first) {
+      await probePortfolio();
+      if (view === 'portfolio') loadPortfolio();
+    } else if (portfolio.mod?.update) {
+      try { portfolio.mod.update(snap); } catch (e) { console.warn('[portfolio] update', e); }
+    }
     if (!first) document.querySelectorAll('.panel').forEach((p) => { p.classList.remove('flash'); void p.offsetWidth; p.classList.add('flash'); });
   } catch (e) {
     st.textContent = 'ERROR'; st.className = 'pill err'; st.title = e.message;
     console.error(e);
   }
 }
+setView(new URLSearchParams(location.search).get('view') ?? 'intl');
 load(true);
 setInterval(() => load(false), 5 * 60_000);

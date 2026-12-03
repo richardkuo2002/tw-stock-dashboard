@@ -65,11 +65,38 @@
       <canvas id="cKline"></canvas>
     </section>
 
-    <section class="panel p-galaxy">
-      <h3>市場星系 <span class="tag" id="gTag">--</span><span class="hint">拖曳旋轉 · 點擊看個股</span></h3>
-      <canvas id="cGalaxy"></canvas>
-      <div class="g-legend"><span>跌停</span><div class="grad"></div><span>漲停</span><span class="dim">大小＝成交值</span></div>
-      <div class="tip" id="gTip"></div>
+    <section class="panel p-main" id="mainPanel" data-galaxy-ui>
+      <h3><span class="mtabs" id="mainTabs" role="tablist">
+          <button type="button" role="tab" data-view="intl">國際連動</button>
+          <button type="button" role="tab" data-view="portfolio" hidden>我的持股</button>
+          <button type="button" role="tab" data-view="showcase">展示模式</button>
+        </span>
+        <span class="vbar" data-for="intl"><span class="tag" id="iTag">--</span></span>
+        <span class="vbar" data-for="showcase" data-galaxy-bar><span class="tag" id="gTag">--</span><span class="hint">拖曳旋轉 · 點擊看個股</span></span>
+        <button type="button" class="fs-btn vbar" data-for="showcase" id="fsBtn" title="星系放大到整個畫面（Esc 或再按一次回來）">⛶ 全螢幕</button>
+      </h3>
+
+      <div class="view v-intl" data-view="intl">
+        <div class="i-cards" id="iCards"></div>
+        <div class="i-bottom">
+          <div class="i-block i-adr" id="iAdr"></div>
+          <div class="i-block i-scatter">
+            <div class="i-bhead"><b>隔夜費半 → 隔天加權</b><span class="i-win"><button type="button" data-win="20">20 日</button><button type="button" data-win="60" class="on">60 日</button></span></div>
+            <div class="i-stat" id="iStat"></div>
+            <canvas id="cOvernight"></canvas>
+            <div class="i-foot" id="iFoot"></div>
+            <div class="tip" id="oTip"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="view v-portfolio" data-view="portfolio" id="portfolioView"></div>
+
+      <div class="view v-showcase" data-view="showcase">
+        <canvas id="cGalaxy"></canvas>
+        <div class="g-legend"><span>跌停</span><div class="grad"></div><span>漲停</span><span class="dim">大小＝成交值</span></div>
+        <div class="tip" id="gTip"></div>
+      </div>
     </section>
 
     <section class="panel p-signals">
@@ -96,7 +123,7 @@
   </main>
 
   <footer class="ticker bottom-ticker">
-    <div class="label">資料來源：FinMind · 臺灣證券交易所 · 證券櫃檯買賣中心｜僅供研究，非投資建議</div>
+    <div class="label">資料來源：FinMind · 臺灣證券交易所 · 證券櫃檯買賣中心 · Yahoo Finance｜僅供研究，非投資建議</div>
     <div class="track"><div class="tape slow" id="tapeBottom"></div></div>
   </footer>
 </div>
