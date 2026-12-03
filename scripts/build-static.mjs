@@ -1,0 +1,135 @@
+// 產生 GitHub Pages 用的靜態版：node scripts/build-static.mjs
+// 輸出 dist/：public/ 全部檔案 + data/snapshot.json + data/stock/<id>.json + data/meta.json
+//
+// 環境變數（皆選填）：
+//   FINMIND_TOKEN   FinMind token，有的話每小時額度較高，會多產生幾檔個股
+//   STOCK_TOP_N     除了自選股以外，再預先產生「成交值前 N 大」個股（預設：無 token 100、有 token 250）
+//   STOCK_CONCURRENCY  同時抓幾檔個股（預設 3）
+//   OUT_DIR         輸出目錄（預設 dist）
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = new URL('../', import.meta.url).pathname;
+
+// 讀 .env（與 server.mjs 相同規則：只取 KEY=VALUE，不覆蓋既有環境變數）
+const envFile = join(ROOT, '.env');
+if (existsSync(envFile)) {
+  for (const line of readFileSync(envFile, 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*)\s*$/);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+}
+
+const { buildSnapshot, signalsFor } = await import('../lib/snapshot.mjs');
+const { stockHistory } = await import('../lib/sources.mjs');
+
+const config = JSON.parse(await readFile(join(ROOT, 'config.json'), 'utf8'));
+const OUT = join(ROOT, process.env.OUT_DIR ?? 'dist');
+const hasToken = Boolean(process.env.FINMIND_TOKEN);
+// FinMind 免費額度：無 token 約 300 次／小時、有 token 約 600 次／小時。
+// 快照本身約用 6 次 + 自選股每檔 2 次，個股每檔 2 次，預設值留一些餘裕。
+const TOP_N = Number(process.env.STOCK_TOP_N ?? (hasToken ? 250 : 100));
+const CONCURRENCY = Math.max(1, Number(process.env.STOCK_CONCURRENCY ?? 3));
+
+const t0 = Date.now();
+const log = (...a) => console.log(`[build ${((Date.now() - t0) / 1000).toFixed(1).padStart(5)}s]`, ...a);
+const fail = (msg) => { console.error(`\n✖ 建置失敗：${msg}\n`); process.exit(1); };
+
+log(`FinMind token：${hasToken ? '有' : '沒有（使用免登入額度）'}，個股：自選股 ${config.watchlist.length} 檔 + 成交值前 ${TOP_N} 大`);
+
+// ---------- 1. 全市場快照 ----------
+let snap;
+try {
+  snap = await buildSnapshot(config.watchlist);
+} catch (e) {
+  fail(`產生快照時發生例外：${e.stack ?? e.message}`);
+}
+
+// 各來源狀態（buildSnapshot 內部失敗只會印 [snapshot] 警告，這裡整理成一張表）
+const checks = [
+  ['加權指數（FinMind TaiwanStockPrice TAIEX）', snap.taiex.length > 0, `${snap.taiex.length} 天，最新 ${snap.taiex.at(-1)?.date ?? '-'}`],
+  ['櫃買指數（FinMind TaiwanStockPrice TPEx）', snap.tpex.length > 0, `${snap.tpex.length} 天`],
+  ['匯率（FinMind TaiwanExchangeRate）', snap.usd.length > 0, `${snap.usd.length} 天`],
+  ['三大法人（FinMind）', snap.inst.length > 0, `${snap.inst.length} 天`],
+  ['融資（FinMind）', snap.margin.length > 0, `${snap.margin.length} 天`],
+  ['上市行情（證交所 MI_INDEX）', Boolean(snap.dates.twse), `資料日 ${snap.dates.twse ?? '-'}`],
+  ['上櫃行情（櫃買 OpenAPI）', Boolean(snap.dates.tpex), `資料日 ${snap.dates.tpex ?? '-'}`],
+  ['上市三大法人（證交所 T86）', snap.foreignTop.length > 0, `${snap.foreignTop.length} 筆`],
+  ['產業分類（FinMind TaiwanStockInfo）', snap.industries.some((i) => i.name !== '其他'), `${snap.industries.length} 個產業`],
+  ['自選股訊號（FinMind 個股）', snap.signals.length > 0, `${snap.signals.length}/${config.watchlist.length} 檔`],
+];
+console.log('\n資料來源檢查：');
+for (const [name, ok, detail] of checks) console.log(`  ${ok ? '✔' : '✖'} ${name}：${detail}`);
+console.log(`  全市場 ${snap.stocks.length} 檔\n`);
+
+// 主要資料都拿不到時，寧可讓這次部署失敗，GitHub Pages 會保留上一版，而不是發佈一個空白的儀表板
+if (!snap.taiex.length && !snap.stocks.length) {
+  fail('加權指數和全市場行情都抓不到（FinMind 與證交所／櫃買都失敗），請看上方 [snapshot] 警告訊息。');
+}
+if (!snap.stocks.length) {
+  fail('全市場行情抓不到（證交所 MI_INDEX 與櫃買 OpenAPI 都失敗），星系、熱力圖、排行都會是空的。');
+}
+
+// ---------- 2. 輸出靜態檔 ----------
+await rm(OUT, { recursive: true, force: true });
+await mkdir(join(OUT, 'data', 'stock'), { recursive: true });
+await cp(join(ROOT, 'public'), OUT, { recursive: true });
+
+// 在 dist 的 index.html 注入靜態版標記（不改 public/index.html 原檔）
+const htmlPath = join(OUT, 'index.html');
+const html = await readFile(htmlPath, 'utf8');
+const MARK = '<meta name="tw-deck-mode" content="static">';
+if (!html.includes('</head>')) fail('public/index.html 找不到 </head>，無法注入靜態版標記');
+await writeFile(htmlPath, html.replace('</head>', `${MARK}\n</head>`));
+
+await writeFile(join(OUT, 'data', 'snapshot.json'), JSON.stringify(snap));
+await writeFile(join(OUT, '.nojekyll'), '');
+
+// ---------- 3. 個股 ----------
+const nameOf = Object.fromEntries(snap.stocks.map((s) => [s[0], s[1]]));
+const topByValue = [...snap.stocks].sort((a, b) => b[4] - a[4]).slice(0, TOP_N).map((s) => s[0]);
+const ids = [...new Set([...config.watchlist, ...topByValue])];
+
+const done = [];
+const failed = [];
+let quotaHit = null;
+let next = 0;
+async function worker() {
+  while (next < ids.length) {
+    const id = ids[next++];
+    if (quotaHit) { failed.push([id, '略過（FinMind 額度已用完）']); continue; }
+    try {
+      const h = await stockHistory(id);
+      if (!h.candles.length) throw new Error('沒有 K 線資料');
+      const name = nameOf[id] ?? id;
+      await writeFile(join(OUT, 'data', 'stock', `${id}.json`), JSON.stringify({ ...h, name, signal: signalsFor(h, name) }));
+      done.push(id);
+      if (done.length % 25 === 0) log(`個股 ${done.length}/${ids.length}`);
+    } catch (e) {
+      const msg = e.message ?? String(e);
+      failed.push([id, msg]);
+      // FinMind 超過額度時回 402 / "upper limit"，之後的個股就不用再打了
+      if (/HTTP 402|upper limit/i.test(msg)) quotaHit = msg;
+    }
+  }
+}
+await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+
+if (failed.length) {
+  console.warn(`\n⚠ ${failed.length} 檔個股沒有產生（前端點到時會顯示提示）：`);
+  for (const [id, msg] of failed.slice(0, 20)) console.warn(`  ${id} ${nameOf[id] ?? ''}：${msg}`);
+  if (failed.length > 20) console.warn(`  …其餘 ${failed.length - 20} 檔省略`);
+  if (quotaHit) console.warn(`  FinMind 額度用完：${quotaHit}（可設定 FINMIND_TOKEN 或調低 STOCK_TOP_N）`);
+}
+
+const meta = {
+  mode: 'static',
+  generatedAt: snap.generatedAt,
+  dates: snap.dates,
+  topN: TOP_N,
+  stocks: done.sort(),
+};
+await writeFile(join(OUT, 'data', 'meta.json'), JSON.stringify(meta));
+
+log(`完成：${OUT}（個股 ${done.length}/${ids.length} 檔）`);

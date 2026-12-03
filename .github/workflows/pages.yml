@@ -1,0 +1,72 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  # PR 上只跑 build（檢查資料抓得到、建置成功），不部署
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # 週一到週五，台灣時間 15:30（三大法人公布後）與 18:30（補齊較晚的資料）
+    # GitHub cron 用 UTC：台灣時間減 8 小時。排程實際執行時間常會延遲數分鐘到數十分鐘。
+    - cron: '30 7 * * 1-5'
+    - cron: '30 10 * * 1-5'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # 保留上一次的資料快取：某個來源暫時抓不到時，lib/cache.mjs 會沿用舊資料
+      - name: Restore data cache
+        uses: actions/cache@v4
+        with:
+          path: data/cache
+          key: data-cache-${{ github.run_id }}
+          restore-keys: data-cache-
+
+      - name: Build static site
+        env:
+          FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
+        run: node scripts/build-static.mjs
+
+      - name: Summary
+        run: |
+          {
+            echo "### 台股戰情室靜態版"
+            echo
+            echo '```json'
+            node -e "const m=require('./dist/data/meta.json'); console.log(JSON.stringify({generatedAt:m.generatedAt,dates:m.dates,stocks:m.stocks.length},null,2))"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

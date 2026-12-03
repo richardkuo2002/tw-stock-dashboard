@@ -307,10 +307,24 @@ function showIndex(key) {
   const d = key === 'TPEx' ? snap.tpex : snap.taiex;
   setKline(key, d.map((x) => ({ ...x, volume: x.value })), null, key === 'TPEx' ? '櫃買指數' : '加權指數', '日K · MA5/20/60');
 }
+// 靜態版（GitHub Pages）：build-static.mjs 會在 index.html 注入這個標記，資料改讀相對路徑的 data/…
+const STATIC = document.querySelector('meta[name="tw-deck-mode"]')?.content === 'static';
+let staticMeta = null;
 async function showStock(id, name) {
   $('kTitle').textContent = `${id} ${name} · 載入中…`;
   try {
-    const r = await fetch(`/api/stock/${id}?name=${encodeURIComponent(name)}`).then((x) => x.json());
+    let r;
+    if (STATIC) {
+      staticMeta ??= await fetch('data/meta.json', { cache: 'no-cache' }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      const missing = `${id} ${name} · 靜態版只預先產生自選股與成交值前 ${staticMeta?.topN ?? '幾'} 大的個股，這檔沒有 K 線資料`;
+      if (staticMeta && !staticMeta.stocks.includes(id)) { $('kTitle').textContent = missing; return; }
+      const x = await fetch(`data/stock/${id}.json`, { cache: 'no-cache' });
+      if (x.status === 404) { $('kTitle').textContent = missing; return; }
+      if (!x.ok) throw new Error('HTTP ' + x.status);
+      r = await x.json();
+    } else {
+      r = await fetch(`/api/stock/${id}?name=${encodeURIComponent(name)}`).then((x) => x.json());
+    }
     if (!r.candles?.length) throw new Error('沒有資料');
     let tab = document.querySelector('.tabs button.stock');
     if (!tab) { tab = document.createElement('button'); tab.className = 'stock'; document.querySelector('.tabs').append(tab); }
@@ -356,7 +370,7 @@ let galaxy = null;
 async function load(first) {
   const st = $('status');
   try {
-    const r = await fetch('/api/snapshot');
+    const r = await fetch(STATIC ? 'data/snapshot.json' : '/api/snapshot', STATIC ? { cache: 'no-cache' } : undefined);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     snap = await r.json();
     st.textContent = 'DATA OK'; st.className = 'pill ok';
