@@ -10,6 +10,14 @@ portfolio.json
 portfolio*.json
 **/portfolio*.json
 !/portfolio.example.json
+# 寫入中的暫存檔（先寫暫存檔再改名）
+portfolio*.json.*.tmp
+
+# 券商同步來源設定：只留在這台電腦（範例檔 broker-sources.example.json 例外）
+# 各來源的快取、成本基準檔、成交帳本是 portfolio.source-<id>.json、portfolio.<id>-cost.json、portfolio.<id>-ledger.json，
+# 已經被上面的 portfolio*.json 規則涵蓋
+broker-sources.json
+**/broker-sources.json
 
 # 個人文件（券商同意書等），只留在本機
 docs/private/

@@ -1,0 +1,30 @@
+{
+  "sources": [
+    {
+      "id": "mybroker",
+      "label": "主要券商",
+      "enabled": true,
+      "fetch": {
+        "type": "ssh",
+        "hosts": ["sync-pc.local", "sync-pc.example-tailnet.ts.net"],
+        "user": "syncuser",
+        "identityFile": "~/.ssh/mybroker_pull",
+        "timeoutSec": 10
+      },
+      "trigger": {
+        "type": "ssh",
+        "identityFile": "~/.ssh/mybroker_trigger",
+        "cooldownSec": 120,
+        "waitSec": 90
+      },
+      "minIntervalSec": 60,
+      "staleAfterMin": { "market": 30, "offHours": 1440 }
+    },
+    {
+      "id": "example",
+      "label": "範例來源",
+      "enabled": false,
+      "fetch": { "type": "file", "path": "~/broker-sync/example/state.json" }
+    }
+  ]
+}

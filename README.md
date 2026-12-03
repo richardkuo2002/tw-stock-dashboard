@@ -92,6 +92,12 @@ cp portfolio.example.json portfolio.json   # 再改成自己的持股
   - `scripts/build-static.mjs` 會在建置前掃描 `public/`、建置後掃描 `dist/`：出現 `portfolio*.json`、`api/` 目錄，或內容像持股資料（同一個物件有 `shares` 和 `cost`），建置就失敗。
   - `public/portfolio-test.html` 是本機測試頁，不會被放進靜態版。
 
+### 從券商 API 自動同步（選填）
+
+如果你有自己券商的 API，可以寫一支「來源程式」輸出通用格式的 `state.json`，儀表板會依本機的 `broker-sources.json`（用受限 SSH 金鑰或讀本機檔案）取得股數，和 `portfolio.json` 合併顯示，成本由「起始成本＋成交帳本」推算。儀表板不內建任何券商的程式。格式、設定、成本算法和畫面狀態見 [docs/broker-sync.md](docs/broker-sync.md)（JSON Schema：[docs/broker-sync.schema.json](docs/broker-sync.schema.json)，設定範例：`broker-sources.example.json`）。沒有 `broker-sources.json` 時行為和上面完全一樣。
+
+測試：`npm test`（`node --test`）。
+
 ## 限制
 
 - 這是盤後資料（日線），不是盤中即時報價。盤中即時報價要接券商 API（例如永豐 Shioaji）。

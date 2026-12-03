@@ -38,8 +38,9 @@ const log = (...a) => console.log(`[build ${((Date.now() - t0) / 1000).toFixed(1
 const fail = (msg) => { console.error(`\n✖ 建置失敗：${msg}\n`); process.exit(1); };
 
 // ---------- 0. 隱私防護：持股資料絕對不能進靜態版 ----------
-// 我的持股（portfolio.json、/api/portfolio）只給本機 node server.mjs 使用。
-// 這裡不載入 lib/portfolio.mjs，也不呼叫 /api/portfolio；另外掃描 public/ 與 dist/，發現持股資料就讓建置失敗。
+// 我的持股（portfolio.json、/api/portfolio）與券商同步（broker-sources.json、lib/broker-sources.mjs）只給本機 node server.mjs 使用。
+// 這裡不載入 lib/portfolio.mjs、lib/broker-sources.mjs，也不呼叫 /api/portfolio、/api/broker-sources；
+// 另外掃描 public/ 與 dist/，發現持股或券商同步資料就讓建置失敗。（test/static-guard.test.mjs 會檢查 import 關係）
 const LOCAL_ONLY = new Set(['portfolio-test.html']); // 只給本機測試用的頁面，不複製到 dist
 const HOLDING_PATTERNS = [
   // portfolio.json 的格式：同一個物件裡同時有 "shares" 和 "cost"
@@ -47,6 +48,11 @@ const HOLDING_PATTERNS = [
   /\{[^{}]*"cost"\s*:\s*[\d.]+[^{}]*"shares"\s*:\s*[\d.]+[^{}]*\}/,
   // /api/portfolio 的回應（被存成靜態檔的話）
   /"costBasis"\s*:/,
+  // 券商同步的通用格式（state.json）或快取：positions 陣列裡有 shares，或有 lastSuccessAt
+  /"positions"\s*:\s*\[\s*\{[^\]]*"shares"\s*:/,
+  /"lastSuccessAt"\s*:/,
+  // 成交帳本
+  /"fills"\s*:\s*\{\s*"\d{4}-\d{2}-\d{2}"/,
 ];
 async function walk(dir) {
   const out = [];
@@ -63,11 +69,12 @@ async function assertNoHoldings(dir, label, { allowLocalOnly = false } = {}) {
     const rel = relative(dir, file);
     const name = basename(file);
     if (/portfolio.*\.json$/i.test(name)) problems.push(`${rel}：持股檔不能放在${label}`);
+    if (/^broker-sources.*\.json$/i.test(name)) problems.push(`${rel}：券商同步設定不能放在${label}`);
     if (!allowLocalOnly && LOCAL_ONLY.has(name)) problems.push(`${rel}：本機測試頁不能出現在${label}`);
-    if (/(^|\/)api(\/|$)/.test(rel)) problems.push(`${rel}：${label}不能有 api/ 目錄（/api/portfolio 不能被靜態化）`);
+    if (/(^|\/)api(\/|$)/.test(rel)) problems.push(`${rel}：${label}不能有 api/ 目錄（/api/portfolio、/api/broker-sources 不能被靜態化）`);
     if (/\.(json|js|mjs|html|txt|csv)$/i.test(name)) {
       const text = await readFile(file, 'utf8');
-      if (HOLDING_PATTERNS.some((re) => re.test(text))) problems.push(`${rel}：內容看起來是持股資料（同時有 shares 與 cost，或 costBasis）`);
+      if (HOLDING_PATTERNS.some((re) => re.test(text))) problems.push(`${rel}：內容看起來是持股或券商同步資料（shares 與 cost、costBasis、positions、lastSuccessAt 或成交帳本）`);
     }
   }
   if (problems.length) fail(`${label} 裡發現持股相關資料，為了保護隱私停止建置：\n  - ${problems.join('\n  - ')}`);
