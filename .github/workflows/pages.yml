@@ -25,7 +25,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -41,6 +41,15 @@ jobs:
           key: data-cache-${{ github.run_id }}
           restore-keys: data-cache-
 
+      # 全市場歷史資料（每天一個檔案）：保留下來就只需要補新的日期（從零補 70 天在 runner 上約 12 分鐘）
+      # 和上面分開存：改 path 會讓舊的 data-cache 對不上，FinMind 資料就得全部重抓
+      - name: Restore history cache
+        uses: actions/cache@v4
+        with:
+          path: data/history
+          key: data-history-${{ github.run_id }}
+          restore-keys: data-history-
+
       - name: Build static site
         env:
           FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
@@ -52,7 +61,7 @@ jobs:
             echo "### 台股戰情室靜態版"
             echo
             echo '```json'
-            node -e "const m=require('./dist/data/meta.json'); console.log(JSON.stringify({generatedAt:m.generatedAt,dates:m.dates,stocks:m.stocks.length},null,2))"
+            node -e "const m=require('./dist/data/meta.json'); console.log(JSON.stringify({generatedAt:m.generatedAt,dates:m.dates,stocks:m.stocks.length,history:m.history},null,2))"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
