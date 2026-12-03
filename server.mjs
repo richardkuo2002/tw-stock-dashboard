@@ -19,6 +19,7 @@ const { signalsFor } = await import('./lib/snapshot.mjs');
 const { loadAllHoldings, computePortfolio, PortfolioError } = await import('./lib/portfolio.mjs');
 const { loadSourcesConfig, triggerSync, TriggerError } = await import('./lib/broker-sources.mjs');
 const { getHistory } = await import('./lib/history.mjs');
+const { handleEditApi } = await import('./lib/portfolio-edit.mjs');
 
 const config = JSON.parse(await readFile(new URL('./config.json', import.meta.url), 'utf8'));
 const PORT = Number(process.env.PORT ?? config.port ?? 5173);
@@ -97,6 +98,8 @@ createServer(async (req, res) => {
     if (url.pathname === '/api/portfolio') return await portfolioApi(req, res);
     const bs = url.pathname.match(/^\/api\/broker-sources\/([a-z0-9-]{1,32})\/sync$/);
     if (bs) return await brokerSyncApi(req, res, bs[1]);
+    // 從面板寫入成本基準、處理重複（只在使用者按下儲存／確認時呼叫，防護見 lib/portfolio-edit.mjs）
+    if (await handleEditApi(req, res, url.pathname)) return;
     // 全市場歷史衍生資料（類股輪動、相關分群、籌碼）；第一次會在背景補 70 天，期間回傳 status.ready=false
     if (url.pathname === '/api/history') return send(res, 200, await getHistory());
     const m = url.pathname.match(/^\/api\/stock\/(\d{4,6}[A-Z]?)$/);

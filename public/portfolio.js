@@ -127,6 +127,26 @@ function injectStyle() {
 .pf-sync-btn:disabled { color: var(--dim); border-color: var(--pf-line2); cursor: default; }
 .pf-table td .tg { margin-left: 4px; font-size: 9px; color: #9fb3cc; border: 1px solid var(--pf-line2); padding: 0 3px; }
 .pf-table td .tbd { font-size: 10px; color: var(--amber, #ffc857); border: 1px dashed rgba(255,200,87,.6); padding: 0 3px; }
+.pf-cost { display: flex; flex-direction: column; gap: 3px; }
+.pf-cost-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.pf-cost-head .pf-sync-btn { margin-left: auto; }
+.pf-cost .tbl { max-height: 150px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--pf-line2) transparent; }
+.pf-cost th { position: sticky; top: 0; background: rgba(20,18,10,.97); }
+.pf-flash { font-size: 10.5px; color: var(--down, #20d68a); }
+.pf-cost table { border-collapse: collapse; font-size: 11px; }
+.pf-cost th { color: var(--dim); font-weight: 400; font-size: 10px; text-align: left; padding: 1px 6px 1px 0; }
+.pf-cost td { padding: 1px 6px 1px 0; white-space: nowrap; }
+.pf-cost input { font: 400 11px var(--mono, monospace); color: #eaf3ff; background: rgba(6,10,18,.7); border: 1px solid var(--pf-line2); padding: 1px 4px; width: 92px; }
+.pf-cost input[type=date] { width: 118px; color-scheme: dark; }
+.pf-cost input:focus { outline: none; border-color: var(--cyan, #3ee8ff); }
+.pf-cost .pf-grp-h td { padding-top: 5px; border-top: 1px solid rgba(255,200,87,.18); white-space: normal; }
+.pf-cost .pf-grp:first-child .pf-grp-h td { border-top: 0; padding-top: 1px; }
+.pf-cost .st { margin-left: 8px; font-size: 10.5px; } .pf-cost .st.warn { color: var(--amber, #ffc857); }
+.pf-mini { font: 400 10px var(--mono, monospace); color: var(--dim); background: transparent; border: 1px dashed var(--pf-line2); padding: 0 6px; cursor: pointer; }
+.pf-mini:hover { color: var(--cyan, #3ee8ff); border-color: var(--cyan, #3ee8ff); }
+.pf-cost .ok { color: var(--down, #20d68a); } .pf-cost .bad { color: var(--up, #ff4d5e); white-space: normal; }
+.pf-dup { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 10.5px; color: var(--amber, #ffc857); }
+.pf-dup .msg { color: var(--dim); } .pf-dup .bad { color: var(--up, #ff4d5e); }
 @keyframes pfIn { from { opacity: 0; transform: translateX(8px); } }
 @media (max-width: 760px) { .pf-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pf-body { grid-template-columns: 1fr; } .pf-side { max-height: 260px; } }
 `;
@@ -211,6 +231,199 @@ function syncRow(id, s, ref = '') {
   }
 }
 
+// ---------- 從面板寫入（只在本機；靜態版整個面板都不會出現） ----------
+// drafts：使用者還沒儲存的輸入（每 60 秒重畫時保留）；msgs：每列最後一次儲存的結果
+const drafts = new Map();
+const msgs = new Map();
+let showAllCost = false;
+let flash = null; // 最近一次成功寫入的訊息 { text, until }
+const todayTpe = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+const editing = () => Boolean(root && document.activeElement && root.contains(document.activeElement) && document.activeElement.closest('.pf-cost'));
+
+// 券商來源的每一檔（同一檔分屬不同來源時各一組）
+function brokerRows(d) {
+  const rows = [];
+  for (const h of d.holdings) {
+    const bySrc = new Map();
+    for (const l of h.lots) if (l.source && l.source !== 'manual') { if (!bySrc.has(l.source)) bySrc.set(l.source, []); bySrc.get(l.source).push(l); }
+    for (const [src, ls] of bySrc) {
+      const s = d.sync[src] ?? {};
+      const shares = s.positions?.[h.id] ?? ls.reduce((t, l) => t + l.shares, 0);
+      const known = ls.every((l) => Number.isFinite(l.cost));
+      const cost = known ? Math.round((ls.reduce((t, l) => t + l.shares * l.cost, 0) / ls.reduce((t, l) => t + l.shares, 0)) * 100) / 100 : null;
+      const base = (s.costBase ?? []).filter((l) => l.id === h.id);
+      rows.push({ key: `${src}:${h.id}`, src, id: h.id, name: h.name, shares, cost, base, unknown: !known });
+    }
+  }
+  return rows.sort((a, b) => b.unknown - a.unknown || a.id.localeCompare(b.id));
+}
+
+// 編輯中的各批：先用使用者還沒存的輸入，其次是成本基準檔原本的各批，都沒有就給一批（股數帶入來源回報的股數）
+function lotsOf(r) {
+  if (drafts.has(r.key)) return drafts.get(r.key);
+  if (r.base.length) return r.base.map((l) => ({ date: l.date ?? '', shares: String(l.shares), cost: String(l.cost) }));
+  return [{ date: todayTpe(), shares: String(r.shares), cost: r.cost != null ? String(r.cost) : '' }];
+}
+
+// 各批加總和來源股數比對
+function lotStatus(lots, sourceShares) {
+  const parsed = lots.map((l) => ({ shares: Number(l.shares), cost: Number(l.cost) }));
+  const sum = parsed.reduce((t, l) => t + (Number.isInteger(l.shares) && l.shares > 0 ? l.shares : 0), 0);
+  const diff = sum - sourceShares;
+  if (diff) return { ok: false, text: `各批合計 ${num(sum)} 股，${diff > 0 ? '多' : '差'} ${num(Math.abs(diff))} 股（還是可以儲存，但會繼續標「成本待確認」）` };
+  if (!parsed.every((l) => Number.isFinite(l.cost) && l.cost > 0)) return { ok: true, text: `股數對得上（${num(sum)} 股），請填每股成本` };
+  const avg = parsed.reduce((t, l) => t + l.shares * l.cost, 0) / sum;
+  return { ok: true, text: `✓ 股數對得上，平均成本 ${num(avg, 2)}` };
+}
+
+function costEditor(d) {
+  const all = brokerRows(d);
+  const unk = all.filter((r) => r.unknown);
+  if (!all.length) return '';
+  const files = [...new Set(all.map((r) => d.sync[r.src]?.costFile).filter(Boolean))].join('、');
+  const list = showAllCost ? all : unk;
+  const toggle = `<button class="pf-sync-btn" data-pf-costall="${showAllCost ? '0' : '1'}">${showAllCost ? (unk.length ? '只看待確認' : '收起') : '✎ 編輯成本基準'}</button>`;
+  const head = unk.length
+    ? `<b>成本待確認：${esc(unk.map((r) => r.id).join('、'))}</b>（只算市值，不算進總成本與損益）。分幾次買就填幾批，填好後按「儲存」`
+    : `<span class="dim">券商來源的成本基準</span>`;
+  if (!list.length) return `<div class="pf-cost"><div class="pf-cost-head pf-ref">${head}${toggle}</div></div>`;
+  const today = todayTpe();
+  const groups = list.map((r) => {
+    const lots = lotsOf(r);
+    const st = lotStatus(lots, r.shares);
+    const m = msgs.get(r.key);
+    const label = d.sync[r.src]?.label ?? r.src;
+    const lotRows = lots.map((l, i) => `<tr data-pf-row="${esc(r.key)}" data-i="${i}">
+      <td class="dim">第 ${i + 1} 批</td>
+      <td><input data-f="date" type="date" max="${today}" required value="${esc(l.date)}" title="這批的實際買進日"></td>
+      <td><input data-f="shares" type="number" min="1" step="1" inputmode="numeric" placeholder="股數" value="${esc(l.shares)}"></td>
+      <td><input data-f="cost" type="number" min="0" step="any" inputmode="decimal" placeholder="每股成本" value="${esc(l.cost)}"></td>
+      <td>${lots.length > 1 ? `<button class="pf-mini" data-pf-dellot="${esc(r.key)}" data-i="${i}">刪除這批</button>` : ''}</td>
+    </tr>`).join('');
+    return `<tbody class="pf-grp">
+      <tr class="pf-grp-h"><td colspan="5"><b>${esc(r.id)}</b> <span class="dim">${esc(r.name !== r.id ? r.name : '')} · ${esc(label)}回報 ${num(r.shares)} 股</span>${r.unknown ? ' <span class="tbd">待確認</span>' : ''}
+        <span class="st ${st.ok ? 'ok' : 'warn'}" data-pf-st="${esc(r.key)}">${esc(st.text)}</span></td></tr>
+      ${lotRows}
+      <tr><td></td><td colspan="4"><button class="pf-mini" data-pf-addlot="${esc(r.key)}">＋ 再加一批</button> <button class="pf-sync-btn" data-pf-save="${esc(r.key)}">儲存</button>${m ? ` <span class="${m.ok ? 'ok' : 'bad'}">${esc(m.text)}</span>` : ''}</td></tr>
+    </tbody>`;
+  }).join('');
+  return `<div class="pf-box y pf-cost">
+    <div class="pf-cost-head">${head}${toggle}</div>
+    <small>每批填實際買進日、股數、每股成本，日期一定要填。儀表板只會套用「這檔最晚那一批日期之後」的成交帳本紀錄，所以各批股數加總，應該等於最晚那天收盤後的持股。儲存後寫進 ${esc(files)}（改之前會先備份成 .bak）。</small>
+    <div class="tbl"><table>${groups}</table></div>
+  </div>`;
+}
+
+function dupRow(x, n) {
+  const manual = n.manualFile ?? 'portfolio.json';
+  const btns = x.ids.map((id) => {
+    const m = msgs.get(`adopt:${x.source}:${id}`);
+    return `<button class="pf-sync-btn" data-pf-adopt="${esc(x.source)}" data-pf-adopt-id="${esc(id)}" title="把 ${esc(id)} 從 ${esc(manual)} 移除，各批紀錄逐筆搬進成本基準檔">${esc(id)} 改用券商資料</button>${m ? `<span class="${m.ok ? 'msg' : 'bad'}">${esc(m.text)}</span>` : ''}`;
+  }).join('');
+  return `<div class="pf-dup"><span>⚠ 這幾檔${esc(x.label)}已經有了：${esc(x.ids.join('、'))}，目前兩邊合併計算。${esc(manual)} 只放其他券商的持股</span>${btns}</div>`;
+}
+
+async function postJson(url, data) {
+  const r = await fetch(url, { method: 'POST', headers: { 'X-TW-Deck': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error([body.error ?? `HTTP ${r.status}`, ...(body.details ?? [])].join('：'));
+  return body;
+}
+
+// 從畫面讀回某一檔目前的各批（字串，原樣保留使用者的輸入）
+function readLots(key) {
+  return [...root.querySelectorAll('.pf-cost tr[data-pf-row]')].filter((tr) => tr.dataset.pfRow === key)
+    .map((tr) => ({ date: tr.querySelector('[data-f=date]').value, shares: tr.querySelector('[data-f=shares]').value, cost: tr.querySelector('[data-f=cost]').value }));
+}
+
+async function saveCostRow(key, btn) {
+  if (STATIC) return;
+  const [src, id] = key.split(':');
+  const raw = readLots(key);
+  drafts.set(key, raw);
+  const lots = [];
+  let err = '';
+  raw.forEach((l, i) => {
+    if (err) return;
+    const shares = Number(l.shares), cost = Number(l.cost);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(l.date)) err = `第 ${i + 1} 批：日期一定要填`;
+    else if (!Number.isInteger(shares) || shares <= 0) err = `第 ${i + 1} 批：股數要是正整數`;
+    else if (!l.cost || !Number.isFinite(cost) || cost <= 0) err = `第 ${i + 1} 批：請填每股成本（大於 0）`;
+    else lots.push({ date: l.date, shares, cost });
+  });
+  if (err) { msgs.set(key, { ok: false, text: err }); if (last) render(last); return; }
+  btn.disabled = true;
+  btn.textContent = '儲存中…';
+  try {
+    const r = await postJson(`/api/broker-sources/${encodeURIComponent(src)}/cost`, { id, lots });
+    drafts.delete(key);
+    const tail = r.diff === 0 ? `平均成本 ${num(r.avgCost, 2)}` : `${r.diff > 0 ? '多' : '差'} ${num(Math.abs(r.diff))} 股，仍標成本待確認`;
+    msgs.set(key, { ok: true, text: `✓ 已儲存 ${r.lots} 批，${tail}` });
+    flash = { text: `✓ ${id} 的 ${r.lots} 批成本基準已存到 ${r.file}（${tail}）${r.backup ? '，原檔備份成 .bak' : ''}`, until: Date.now() + 120_000 };
+  } catch (e) {
+    msgs.set(key, { ok: false, text: e.message });
+  }
+  await refresh(true);
+}
+
+async function adopt(src, id, btn) {
+  if (STATIC || !last) return;
+  const n = last.notices ?? {};
+  const manual = n.manualFile ?? 'portfolio.json';
+  const h = last.holdings.find((x) => x.id === id);
+  const lots = (h?.lots ?? []).filter((l) => l.source === 'manual' && Number.isFinite(l.cost));
+  if (!lots.length) return;
+  const today = todayTpe();
+  const shares = lots.reduce((s, l) => s + l.shares, 0);
+  const label = last.sync?.[src]?.label ?? src;
+  const costFile = last.sync?.[src]?.costFile ?? `portfolio.${src}-cost.json`;
+  const srcShares = last.sync?.[src]?.positions?.[id];
+  const lines = lots.map((l) => `   • ${l.date ?? `${today}（原本沒填日期，用今天）`}　${num(l.shares)} 股 @ ${l.cost}`).join('\n');
+  const check = srcShares == null ? '' : shares === srcShares
+    ? `\n各批合計 ${num(shares)} 股，和${label}回報的一樣。`
+    : `\n各批合計 ${num(shares)} 股，${label}回報 ${num(srcShares)} 股（${shares > srcShares ? '多' : '差'} ${num(Math.abs(shares - srcShares))} 股）。搬過去後這檔會標「成本待確認」，可以再到面板上補齊各批。`;
+  const text = `${id} 改用${label}的資料？\n\n會修改兩個檔案（改之前都會先備份成 .bak）：\n`
+    + `1. ${manual}：刪除 ${id} 的 ${lots.length} 筆紀錄\n`
+    + `2. ${costFile}：照原本的日期、股數、成本逐筆寫入 ${lots.length} 批${(last.sync?.[src]?.costBase ?? []).some((l) => l.id === id) ? '（這檔原有的成本基準會被取代）' : ''}\n${lines}\n${check}\n\n之後股數以${label}為準。`;
+  if (!window.confirm(text)) return;
+  const key = `adopt:${src}:${id}`;
+  btn.disabled = true;
+  btn.textContent = '處理中…';
+  try {
+    const r = await postJson(`/api/broker-sources/${encodeURIComponent(src)}/adopt`, { id });
+    msgs.delete(key);
+    drafts.delete(`${src}:${id}`);
+    flash = { text: `✓ ${id} 已改用${label}的資料：${r.lots.length} 批搬進成本基準檔，更新了 ${r.files.join('、')}，原檔都備份成 .bak`, until: Date.now() + 120_000 };
+  } catch (e) {
+    msgs.set(key, { ok: false, text: e.message });
+  }
+  await refresh(true);
+}
+
+function onInput(e) {
+  const inp = e.target.closest('.pf-cost input[data-f]');
+  if (!inp) return;
+  const key = inp.closest('tr')?.dataset.pfRow;
+  if (!key) return;
+  const lots = readLots(key);
+  drafts.set(key, lots);
+  const r = last && brokerRows(last).find((x) => x.key === key);
+  const st = [...root.querySelectorAll('[data-pf-st]')].find((x) => x.dataset.pfSt === key);
+  if (r && st) {
+    const s = lotStatus(lots, r.shares);
+    st.textContent = s.text;
+    st.className = `st ${s.ok ? 'ok' : 'warn'}`;
+  }
+}
+
+// 再加一批／刪除這批：先把畫面上的輸入存進 drafts 再重畫
+function editLots(key, fn) {
+  const lots = readLots(key);
+  drafts.set(key, fn(lots));
+  msgs.delete(key);
+  if (last) render(last);
+}
+
 function renderSync(d) {
   if (!d.sync) return '';
   const n = d.notices ?? {};
@@ -225,14 +438,11 @@ function renderSync(d) {
   const note = (text, cls = '', title = '') => `<div class="pf-note ${cls}" title="${esc(title ? `${text}\n${title}` : text)}">${esc(text)}</div>`;
   if (n.configErrors?.length) out.push(`<div class="pf-box r"><b>broker-sources.json 有 ${n.configErrors.length} 個地方要修正</b>（有問題的來源已略過）<ul>${n.configErrors.slice(0, 6).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`);
   for (const w of n.warnings ?? []) out.push(note(`⚠ ${w.label}：${w.message || w.kind}${w.id ? `（${w.id}）` : ''}，未計入`));
-  for (const x of n.duplicates ?? []) out.push(note(`⚠ 這幾檔${x.label}已經有了：${x.ids.join('、')}。portfolio.json 只放其他券商的持股，確認後請刪除或搬到成本基準檔（目前兩邊合併計算）`));
+  for (const x of n.duplicates ?? []) out.push(dupRow(x, n));
   for (const x of n.soldOut ?? []) out.push(note(`成本基準檔裡的 ${x.ids.join('、')} 在${x.label}庫存裡沒有，視為已賣光、未計入，可以刪除那幾筆`, 'dim', x.file));
   for (const x of n.costErrors ?? []) out.push(`<div class="pf-box r" title="${esc([x.file, ...x.details].join('\n'))}"><b>${esc(x.label)}的成本基準檔格式有誤</b>，這個來源的持股成本先標「待確認」<small>${esc(x.details?.[0] ?? x.message)}</small></div>`);
-  const unk = d.totals?.unknownCost ?? [];
-  if (unk.length) {
-    const files = Object.values(d.sync).map((s) => s.costFile).filter(Boolean).join('、');
-    out.push(note(`成本待確認：${unk.join('、')}（只算市值，不算進總成本與損益）。請到成本基準檔補上或修正起始成本`, '', `成本基準檔：${files}`));
-  }
+  if (flash && flash.until > Date.now()) out.push(`<div class="pf-flash">${esc(flash.text)}</div>`);
+  out.push(costEditor(d));
   return `<div class="pf-sync">${rows}${refUsed ? '' : `<div class="pf-ref">ⓘ ${REF_NOTE}</div>`}${out.join('')}</div>`;
 }
 
@@ -324,7 +534,7 @@ function scheduleSync(d) {
   if (!d.sync) return;
   const syncing = Object.values(d.sync).some((s) => s.trigger?.syncing);
   if (syncing) pollTimer = setTimeout(refresh, 5000);
-  autoTimer ??= setInterval(() => { if (root?.isConnected && root.offsetParent !== null) refresh(); }, 60_000);
+  autoTimer ??= setInterval(() => { if (root?.isConnected && root.offsetParent !== null && !editing()) refresh(); }, 60_000);
   tickTimer ??= setInterval(() => {
     if (!root) return;
     for (const b of root.querySelectorAll('[data-pf-cd]')) {
@@ -352,6 +562,17 @@ async function syncNow(id, btn) {
 function onClick(e) {
   const sb = e.target.closest('[data-pf-sync]');
   if (sb && !sb.disabled) { syncNow(sb.dataset.pfSync, sb); return; }
+  const sv = e.target.closest('[data-pf-save]');
+  if (sv && !sv.disabled) { saveCostRow(sv.dataset.pfSave, sv); return; }
+  const ad = e.target.closest('[data-pf-adopt]');
+  if (ad && !ad.disabled) { adopt(ad.dataset.pfAdopt, ad.dataset.pfAdoptId, ad); return; }
+  const al = e.target.closest('[data-pf-addlot]');
+  if (al) { editLots(al.dataset.pfAddlot, (ls) => [...ls, { date: '', shares: '', cost: '' }]); return; }
+  const dl = e.target.closest('[data-pf-dellot]');
+  if (dl) { const i = Number(dl.dataset.i); editLots(dl.dataset.pfDellot, (ls) => ls.filter((_, k) => k !== i)); return; }
+  const ca = e.target.closest('[data-pf-costall]');
+  if (ca) { showAllCost = ca.dataset.pfCostall === '1'; if (last) render(last); return; }
+  if (e.target.closest('.pf-cost')) return;
   const b = e.target.closest('[data-pf="reload"]');
   if (b) { refresh(); return; }
   const el = e.target.closest('[data-pf-id]');
@@ -362,8 +583,9 @@ function onClick(e) {
   ctx?.showStock?.(el.dataset.pfId, el.dataset.pfName);
 }
 
-async function refresh() {
+async function refresh(force = false) {
   if (busy) return busy;
+  if (!force && editing()) return true; // 正在填成本：先不要重畫，免得輸入框失去焦點
   busy = (async () => {
     try {
       const r = await fetchPortfolio();
@@ -388,6 +610,8 @@ export async function mount(containerEl, context = {}) {
   injectStyle();
   root.removeEventListener('click', onClick);
   root.addEventListener('click', onClick);
+  root.removeEventListener('input', onInput);
+  root.addEventListener('input', onInput);
   try {
     const r = await fetchPortfolio();
     if (r.ok && r.body?.holdings) { last = r.body; render(r.body); return true; }

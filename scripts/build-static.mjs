@@ -39,7 +39,7 @@ const fail = (msg) => { console.error(`\n✖ 建置失敗：${msg}\n`); process.
 
 // ---------- 0. 隱私防護：持股資料絕對不能進靜態版 ----------
 // 我的持股（portfolio.json、/api/portfolio）與券商同步（broker-sources.json、lib/broker-sources.mjs）只給本機 node server.mjs 使用。
-// 這裡不載入 lib/portfolio.mjs、lib/broker-sources.mjs，也不呼叫 /api/portfolio、/api/broker-sources；
+// 這裡不載入 lib/portfolio.mjs、lib/broker-sources.mjs、lib/portfolio-edit.mjs，也不呼叫 /api/portfolio、/api/broker-sources（含寫入用的 cost、adopt）；
 // 另外掃描 public/ 與 dist/，發現持股或券商同步資料就讓建置失敗。（test/static-guard.test.mjs 會檢查 import 關係）
 const LOCAL_ONLY = new Set(['portfolio-test.html']); // 只給本機測試用的頁面，不複製到 dist
 const HOLDING_PATTERNS = [
@@ -68,7 +68,7 @@ async function assertNoHoldings(dir, label, { allowLocalOnly = false } = {}) {
   for (const file of await walk(dir)) {
     const rel = relative(dir, file);
     const name = basename(file);
-    if (/portfolio.*\.json$/i.test(name)) problems.push(`${rel}：持股檔不能放在${label}`);
+    if (/portfolio.*\.json(\.bak)?$/i.test(name)) problems.push(`${rel}：持股檔（或它的 .bak 備份）不能放在${label}`);
     if (/^broker-sources.*\.json$/i.test(name)) problems.push(`${rel}：券商同步設定不能放在${label}`);
     if (!allowLocalOnly && LOCAL_ONLY.has(name)) problems.push(`${rel}：本機測試頁不能出現在${label}`);
     if (/(^|\/)api(\/|$)/.test(rel)) problems.push(`${rel}：${label}不能有 api/ 目錄（/api/portfolio、/api/broker-sources 不能被靜態化）`);

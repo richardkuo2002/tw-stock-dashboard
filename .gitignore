@@ -10,8 +10,10 @@ portfolio.json
 portfolio*.json
 **/portfolio*.json
 !/portfolio.example.json
-# 寫入中的暫存檔（先寫暫存檔再改名）
+# 寫入中的暫存檔（先寫暫存檔再改名），以及從儀表板寫入前留下的備份
 portfolio*.json.*.tmp
+portfolio*.json.bak
+**/portfolio*.json.bak
 
 # 券商同步來源設定：只留在這台電腦（範例檔 broker-sources.example.json 例外）
 # 各來源的快取、成本基準檔、成交帳本是 portfolio.source-<id>.json、portfolio.<id>-cost.json、portfolio.<id>-ledger.json，
