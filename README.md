@@ -43,6 +43,24 @@ node scripts/build-static.mjs   # 本機產生 dist/，可以用任何靜態伺�
   - 用 `actions/cache` 保留上次的 `data/cache/`，某個來源暫時抓不到時會沿用舊資料。
 - Repo 的 Settings → Pages → Source 要設成「GitHub Actions」（已設定）。
 
+## 我的持股（只在本機）
+
+在本機執行 `node server.mjs` 時，可以在儀表板上看自己的持股損益。持股資料**只存在這台電腦**：
+
+```bash
+cp portfolio.example.json portfolio.json   # 再改成自己的持股
+```
+
+- `portfolio.json` 放在專案根目錄，已列入 `.gitignore`，不會被 commit；repo 裡只有假資料的 `portfolio.example.json`。
+- 格式：`[{ "id": "2330", "shares": 1000, "cost": 1850, "date": "2026-05-12", "note": "" }]`。`shares` 單位是「股」（1 張 = 1000 股），`cost` 是每股買進價。同一檔可以寫好幾筆，代表分批買進。`date`、`note` 選填；ETF 不在全市場快照裡，可以加選填的 `name` 補上名稱。格式有錯時面板會列出第幾筆、哪個欄位要改。
+- 改完存檔後按面板上的「重新讀取」或重新整理頁面即可，不用重開伺服器。要指到別的檔案可以設環境變數 `PORTFOLIO_FILE`。
+- 損益是「現在全部賣出後的淨損益」：扣掉買進與賣出手續費 0.1425%、證交稅 0.3%（代號 00 開頭的 ETF 是 0.1%），未計券商折扣與最低手續費。
+- 隱私防護：
+  - `server.mjs` 只聽 `127.0.0.1`，同一個網路的其他電腦連不到；`/api/portfolio` 也會檢查 `Host` 必須是 localhost，擋掉 DNS rebinding。
+  - GitHub Pages 靜態版不會載入 `lib/portfolio.mjs`，前端偵測到靜態版就不顯示「我的持股」。
+  - `scripts/build-static.mjs` 會在建置前掃描 `public/`、建置後掃描 `dist/`：出現 `portfolio*.json`、`api/` 目錄，或內容像持股資料（同一個物件有 `shares` 和 `cost`），建置就失敗。
+  - `public/portfolio-test.html` 是本機測試頁，不會被放進靜態版。
+
 ## 限制
 
 - 這是盤後資料（日線），不是盤中即時報價。盤中即時報價要接券商 API（例如永豐 Shioaji）。
