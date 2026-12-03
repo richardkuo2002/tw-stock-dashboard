@@ -1,35 +1,39 @@
-// 市場星系：每一檔股票是一顆粒子，依產業聚成星團，
-// 半徑隨漲跌幅外推/內縮，顏色＝漲跌（紅漲綠跌），大小＝成交值，觸手連到核心。
-const UP = [255, 77, 94], DOWN = [32, 214, 138], FLAT = [110, 128, 150];
+// 市場星系面板：負責畫布、輸入、模式切換與過場、滑鼠提示、點擊個股。
+// 每種主視覺放在 viz/ 底下，只負責「每顆粒子在畫面上的位置」和自己的背景／標籤。
+import { pctColor, rgba, signed, rng, hash, clamp, lerp, easeInOut, TAU } from './viz/util.js';
+import { SphereMode } from './viz/sphere.js';
+import { TorusMode } from './viz/torus.js';
+import { BlackHoleMode } from './viz/blackhole.js';
+import { RibbonMode } from './viz/ribbons.js';
+import { PulseWallMode } from './viz/pulsewall.js';
 
-function rng(seed) { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
-function hash(str) { let h = 2166136261; for (const c of str) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; }
-function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r()); }
-const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const STRIDE = 5; // 每顆粒子輸出：x, y, depth(0 遠～1 近), scale, alpha
+const TRANS_MS = 2000, STAGGER = 0.38;
+const AUTO_MS = 18000;
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 
 export class Galaxy {
   constructor(canvas, tip, onPick) {
     this.cv = canvas; this.tip = tip; this.onPick = onPick;
-    this.yaw = 0.4; this.pitch = 0.32; this.vyaw = 0.0018; this.drag = null; this.hover = null;
-    this.pts = []; this.clusters = []; this.t0 = performance.now(); this.intro = 0;
+    this.modes = [new SphereMode(), new TorusMode(), new BlackHoleMode(), new RibbonMode(), new PulseWallMode()];
+    const q = new URLSearchParams(location.search);
+    const want = q.get('viz') ?? store.get('galaxy.mode');
+    this.mi = Math.max(0, this.modes.findIndex((m) => m.id === want));
+    this.auto = (q.get('auto') ?? store.get('galaxy.auto') ?? '1') !== '0';
+    this.autoAt = performance.now();
+    this.yaw = 0.4; this.pitch = this.mode.pitch; this.vyaw = 0.0018;
+    this.drag = null; this.hover = null; this.mouse = null;
+    this.pts = []; this.cur = new Float32Array(0); this.trans = null; this.order = [];
+    this.cv.galaxy = this; // 方便在 console 除錯
     this.resize();
-    canvas.addEventListener('pointerdown', (e) => { this.drag = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch, moved: false }; canvas.setPointerCapture(e.pointerId); });
-    canvas.addEventListener('pointermove', (e) => {
-      if (this.drag) {
-        const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
-        if (Math.abs(dx) + Math.abs(dy) > 3) this.drag.moved = true;
-        this.yaw = this.drag.yaw + dx * 0.008; this.pitch = Math.max(-1.2, Math.min(1.2, this.drag.pitch - dy * 0.006));
-      }
-      this.mouse = { x: e.offsetX, y: e.offsetY };
-    });
-    canvas.addEventListener('pointerup', () => {
-      if (this.drag && !this.drag.moved && this.hover) this.onPick(this.hover.id, this.hover.name);
-      this.drag = null;
-    });
-    canvas.addEventListener('pointerleave', () => { this.mouse = null; this.tip.style.display = 'none'; });
+    this.bindPointer();
+    this.bindUI();
     requestAnimationFrame((t) => this.frame(t));
   }
 
+  get mode() { return this.modes[this.mi]; }
+
+  // ---------- 對外介面 ----------
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.w = this.cv.clientWidth; this.h = this.cv.clientHeight; this.dpr = dpr;
@@ -37,137 +41,247 @@ export class Galaxy {
   }
 
   setData(stocks, industries) {
-    const top = industries.slice(0, 26).map((i) => i.name);
-    const N = top.length;
-    // 產業中心：費波那契球面均勻分佈，成交值大的產業排前面
-    const centers = {};
-    // 大產業交錯分散到球面各處，避免全擠在同一側
-    const order = Array.from({ length: N }, (_, i) => (i * (N % 11 ? 11 : 7)) % N);
-    top.forEach((name, j) => {
-      const i = order[j];
-      const y = 1 - (i + 0.5) / N * 2, r = Math.sqrt(1 - y * y), th = i * 2.399963;
-      centers[name] = [Math.cos(th) * r, y, Math.sin(th) * r];
-    });
-    this.clusters = industries.slice(0, 10).map((i) => ({ ...i, c: centers[i.name] }));
-    const maxV = Math.max(...stocks.map((s) => s[4]));
-    const old = new Map(this.pts.map((p) => [p.id, p]));
-    this.pts = stocks.map(([id, name, ind, pct, value, close]) => {
+    // 舊畫面上每顆粒子的位置，用來讓更新資料時也平滑流過去（第一次載入則從中心噴出）
+    const prev = new Map(this.pts.map((p, i) => [p.id, i]));
+    const oldCur = this.cur;
+    const maxV = Math.max(1, ...stocks.map((s) => s[4]));
+    const byPct = stocks.map((s, i) => [s[3], i]).sort((a, b) => a[0] - b[0]);
+    const rank = new Float32Array(stocks.length);
+    for (let j = 0; j < byPct.length;) { // 同分取平均名次
+      let k = j; while (k + 1 < byPct.length && byPct[k + 1][0] === byPct[j][0]) k++;
+      const q = byPct.length > 1 ? ((j + k) / 2) / (byPct.length - 1) : 0.5;
+      for (let m = j; m <= k; m++) rank[byPct[m][1]] = q;
+      j = k + 1;
+    }
+    this.pts = stocks.map(([id, name, ind, pct, value, close], i) => {
       const r = rng(hash(id));
-      const c = centers[ind] ?? norm([gauss(r), gauss(r), gauss(r)]);
-      const spread = centers[ind] ? 0.42 : 0.9;
-      const dir = norm([c[0] + gauss(r) * spread, c[1] + gauss(r) * spread, c[2] + gauss(r) * spread]);
-      const rad = 1 + Math.max(-10, Math.min(10, pct)) / 26 + gauss(r) * 0.04;
-      const k = Math.min(1, Math.abs(pct) / 7);
-      const base = pct > 0 ? UP : pct < 0 ? DOWN : FLAT;
-      const rgb = base.map((v, j) => Math.round(FLAT[j] + (v - FLAT[j]) * (0.35 + 0.65 * k)));
-      const p = { id, name, ind, pct, value, close, pos: dir.map((v) => v * rad), core: c.map((v) => v * 0.22),
-        ctrl: dir.map((v, j) => v * 0.55 + c[j] * 0.1), size: 0.7 + Math.sqrt(value / maxV) * 9, rgb, phase: r() * 6.28, hot: Math.abs(pct) >= 9.5 };
-      const o = old.get(id); p.from = o ? o.pos : p.core.slice();
-      return p;
+      return { id, name, ind, pct, value, close, rgb: pctColor(pct), size: 0.7 + Math.sqrt(value / maxV) * 9,
+        vk: Math.sqrt(value / maxV), q: rank[i], seed: r(), phase: r() * TAU, delay: r() * STAGGER, swirl: r() < 0.5 ? -1 : 1, hot: Math.abs(pct) >= 9.5 };
     });
-    this.labels = [...this.pts].sort((a, b) => b.value - a.value).slice(0, 10).map((p) => p.id);
-    this.intro = performance.now();
+    this.industries = industries;
+    for (const m of this.modes) { m.setData(this.pts, industries); m.out = new Float32Array(this.pts.length * STRIDE); }
+    this.labels = [...this.pts].map((p, i) => [p.value, i]).sort((a, b) => b[0] - a[0]).slice(0, 10).map((x) => x[1]);
+    this.order = this.pts.map((_, i) => i);
+
+    const snap = new Float32Array(this.pts.length * STRIDE);
+    this.pts.forEach((p, i) => {
+      const o = i * STRIDE, j = prev.get(p.id);
+      if (j !== undefined && oldCur.length) { for (let k = 0; k < STRIDE; k++) snap[o + k] = oldCur[j * STRIDE + k]; }
+      else { snap[o] = this.w / 2; snap[o + 1] = this.h / 2; snap[o + 2] = 0.5; snap[o + 3] = 0.2; snap[o + 4] = 0; }
+    });
+    this.cur = new Float32Array(this.pts.length * STRIDE);
+    this.trans = { from: null, snap, t0: performance.now(), dur: prev.size ? 1600 : 2200 };
   }
 
-  project(v, cy, sy, cp, sp, S, cx, cyy) {
-    const x = v[0] * cy - v[2] * sy, z1 = v[0] * sy + v[2] * cy;
-    const y = v[1] * cp - z1 * sp, z = v[1] * sp + z1 * cp;
-    const f = 3.2 / (3.2 + z);
-    return [cx + x * S * f, cyy - y * S * f, z, f];
+  // ---------- 模式切換 ----------
+  setMode(i, manual) {
+    i = ((i % this.modes.length) + this.modes.length) % this.modes.length;
+    if (manual && this.auto) this.setAuto(false);
+    this.autoAt = performance.now();
+    if (i === this.mi) return;
+    const from = this.mode;
+    this.mi = i; store.set('galaxy.mode', this.mode.id);
+    if (this.pts.length) {
+      // 若上一個過場還沒走完，從目前畫面位置接著流，不會跳
+      const snap = this.trans ? this.cur.slice() : null;
+      this.trans = { from: snap ? null : from, snap, t0: performance.now(), dur: TRANS_MS, pitch0: this.pitch, yaw0: this.yaw };
+    }
+    this.syncUI();
+  }
+
+  setAuto(on) {
+    this.auto = on; this.autoAt = performance.now();
+    store.set('galaxy.auto', on ? '1' : '0');
+    this.syncUI();
+  }
+
+  bindUI() {
+    const panel = this.cv.closest('.panel'); if (!panel) return;
+    const h3 = panel.querySelector('h3');
+    this.hintEl = panel.querySelector('.hint');
+    this.legendEl = panel.querySelector('.g-legend');
+    this.legendNote = this.legendEl?.querySelector('.dim');
+    // 不能用 .tabs：app.js 會把所有 .tabs 按鈕當成 K 線切換
+    const bar = document.createElement('span');
+    bar.className = 'vtabs';
+    this.btns = this.modes.map((m, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = m.label; b.title = m.title; b.dataset.mode = m.id;
+      b.addEventListener('click', () => this.setMode(i, true));
+      bar.append(b); return b;
+    });
+    this.autoBtn = document.createElement('button');
+    this.autoBtn.type = 'button'; this.autoBtn.className = 'auto';
+    this.autoBtn.title = `每 ${AUTO_MS / 1000} 秒自動換一種主視覺（滑鼠停在星系上時暫停）`;
+    this.autoBtn.addEventListener('click', () => this.setAuto(!this.auto));
+    bar.append(this.autoBtn);
+    h3.append(bar);
+    window.addEventListener('keydown', (e) => {
+      if (e.target.closest?.('input,textarea')) return;
+      if (e.key === '[' || e.key === ']') this.setMode(this.mi + (e.key === ']' ? 1 : -1), true);
+    });
+    this.syncUI();
+  }
+
+  syncUI() {
+    if (!this.btns) return;
+    this.btns.forEach((b, i) => b.classList.toggle('on', i === this.mi));
+    this.autoBtn.classList.toggle('on', this.auto);
+    this.autoBtn.textContent = this.auto ? '輪播 ON' : '輪播 OFF';
+    if (this.hintEl) this.hintEl.textContent = this.mode.hint;
+    if (this.legendNote) this.legendNote.textContent = this.mode.legend;
+    this.cv.style.cursor = this.mode.rotate ? '' : 'crosshair';
+  }
+
+  bindPointer() {
+    const cv = this.cv;
+    cv.addEventListener('pointerdown', (e) => { this.drag = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch, moved: false }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', (e) => {
+      if (this.drag) {
+        const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
+        if (Math.abs(dx) + Math.abs(dy) > 3) this.drag.moved = true;
+        if (this.mode.rotate) {
+          this.yaw = this.drag.yaw + dx * 0.008;
+          this.pitch = clamp(this.drag.pitch - dy * 0.006, -1.2, 1.2);
+          if (this.trans) this.trans.userPitch = true;
+        }
+      }
+      this.mouse = { x: e.offsetX, y: e.offsetY };
+    });
+    cv.addEventListener('pointerup', () => {
+      if (this.drag && !this.drag.moved && this.hover) this.onPick(this.hover.id, this.hover.name);
+      this.drag = null;
+    });
+    cv.addEventListener('pointerleave', () => { this.mouse = null; this.tip.style.display = 'none'; });
+  }
+
+  // ---------- 繪製 ----------
+  view() {
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const S = Math.min(this.w, this.h) * 0.34, cx = this.w / 2, cyy = this.h / 2 + 4;
+    const q = [0, 0, 0, 1];
+    // 3D → 畫面：回傳共用陣列 [x, y, z(正值＝遠), 透視倍率]，呼叫端要立刻取值
+    const P = (x, y, z) => {
+      const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
+      const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+      const f = 3.2 / (3.2 + z2);
+      q[0] = cx + x1 * S * f; q[1] = cyy - y2 * S * f; q[2] = z2; q[3] = f;
+      return q;
+    };
+    return { w: this.w, h: this.h, cx, cy: cyy, S, yaw: this.yaw, pitch: this.pitch, P, portrait: this.h > this.w * 1.05 };
   }
 
   frame(t) {
     requestAnimationFrame((tt) => this.frame(tt));
     if (!this.w) return;
+    const t0 = performance.now();
+    this.draw(t);
+    this.ms = (this.ms ?? 0) * 0.95 + (performance.now() - t0) * 0.05; // 每幀繪製耗時（平滑）
+  }
+
+  draw(t) {
     const ctx = this.cv.getContext('2d');
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
+    if (!this.pts.length) return;
+    const sec = t / 1000;
+
+    // 自動輪播（滑鼠在星系上或拖曳中時暫停）
+    if (this.auto) {
+      if (this.mouse || this.drag) this.autoAt = t;
+      const p = clamp((t - this.autoAt) / AUTO_MS, 0, 1);
+      this.autoBtn?.style.setProperty('--p', (p * 100).toFixed(1) + '%');
+      if (p >= 1) this.setMode(this.mi + 1, false);
+    }
+
+    // 過場進度；過場中把俯仰角帶到新模式的預設角度
+    const tr = this.trans;
+    let T = 1;
+    if (tr) {
+      T = clamp((t - tr.t0) / tr.dur, 0, 1);
+      if (tr.pitch0 !== undefined && !tr.userPitch && !this.drag) this.pitch = lerp(tr.pitch0, this.mode.pitch, easeInOut(clamp(T / 0.8, 0, 1)));
+      if (T >= 1) this.trans = null;
+    }
     if (!this.drag) this.yaw += this.vyaw;
-    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
-    const S = Math.min(this.w, this.h) * 0.34, cx = this.w / 2, cyy = this.h / 2 + 4;
-    const intro = Math.min(1, (t - this.intro) / 1800), ease = 1 - Math.pow(1 - intro, 3);
-    const P = (v) => this.project(v, cy, sy, cp, sp, S, cx, cyy);
+    const V = this.view();
+    const n = this.pts.length;
+    const mode = this.mode, from = this.trans?.from;
+    const fade = this.trans ? easeInOut(clamp(T * 1.4 - 0.25, 0, 1)) : 1; // 背景淡入淡出
 
-    // 軌道環與核心光暈
-    const glow = ctx.createRadialGradient(cx, cyy, 0, cx, cyy, S * 0.6);
-    glow.addColorStop(0, 'rgba(166,139,255,.28)'); glow.addColorStop(.4, 'rgba(62,232,255,.06)'); glow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cyy, S * 0.6, 0, 7); ctx.fill();
-    ctx.lineWidth = 1;
-    for (const [rr, tilt, a] of [[1.45, 0.25, 0.22], [1.7, -0.5, 0.12]]) {
-      ctx.beginPath();
-      for (let i = 0; i <= 96; i++) {
-        const th = (i / 96) * Math.PI * 2;
-        const q = P([Math.cos(th) * rr, Math.sin(th) * rr * Math.sin(tilt), Math.sin(th) * rr * Math.cos(tilt)]);
-        i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]);
-      }
-      ctx.strokeStyle = `rgba(62,232,255,${a})`; ctx.setLineDash([2, 5]); ctx.stroke(); ctx.setLineDash([]);
-    }
+    mode.update(sec, V, mode.out, this.pts);
+    if (from) from.update(sec, V, from.out, this.pts);
 
-    // 粒子位置（含進場動畫與微幅呼吸）
-    const proj = [];
-    const wob = t / 1400;
-    for (const p of this.pts) {
-      const b = 1 + Math.sin(wob + p.phase) * 0.012;
-      const pos = p.pos.map((v, j) => (p.from[j] + (v - p.from[j]) * ease) * b);
-      const q = P(pos);
-      proj.push([p, q, P(p.core), P(p.ctrl.map((v) => v * (0.6 + 0.4 * ease)))]);
-    }
-    proj.sort((a, b) => b[1][2] - a[1][2]); // 由遠到近
+    // 背景（舊模式淡出、新模式淡入）
+    if (from && fade < 1) from.back(ctx, V, 1 - fade, sec, this.pts);
+    mode.back(ctx, V, this.trans ? fade : 1, sec, this.pts);
 
-    // 觸手：粒子連到產業核心
-    for (const [p, q, c, k] of proj) {
-      const depth = (1 - q[2]) / 2; // 0 遠 → 1 近
-      ctx.strokeStyle = `rgba(${p.rgb[0]},${p.rgb[1]},${p.rgb[2]},${0.04 + depth * 0.14})`;
-      ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.quadraticCurveTo(k[0], k[1], q[0], q[1]); ctx.stroke();
+    // 粒子目前位置：過場中沿弧線從舊位置流到新位置，每顆延遲不同
+    const cur = this.cur, A = mode.out, B = from ? from.out : this.trans?.snap;
+    for (let i = 0; i < n; i++) {
+      const o = i * STRIDE;
+      if (!this.trans) { for (let k = 0; k < STRIDE; k++) cur[o + k] = A[o + k]; continue; }
+      const p = this.pts[i];
+      const e = easeInOut(clamp((T - p.delay) / (1 - STAGGER), 0, 1));
+      const x0 = B[o], y0 = B[o + 1], x1 = A[o], y1 = A[o + 1];
+      const arc = Math.sin(Math.PI * e) * 0.28 * p.swirl;
+      cur[o] = lerp(x0, x1, e) - (y1 - y0) * arc;
+      cur[o + 1] = lerp(y0, y1, e) + (x1 - x0) * arc;
+      for (let k = 2; k < STRIDE; k++) cur[o + k] = lerp(B[o + k], A[o + k], e);
+      cur[o + 3] *= 1 + Math.sin(Math.PI * e) * 0.35; // 飛行途中稍微放大，像流星
     }
+    const order = this.order;
+    order.sort((a, b) => cur[a * STRIDE + 2] - cur[b * STRIDE + 2]); // 由遠到近
+
     // 粒子
     let near = null, nd = 14 * 14;
-    for (const [p, q] of proj) {
-      const depth = (1 - q[2]) / 2, r = Math.max(0.6, p.size * q[3] * 0.55);
-      ctx.fillStyle = `rgba(${p.rgb[0]},${p.rgb[1]},${p.rgb[2]},${0.35 + depth * 0.65})`;
-      ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, 7); ctx.fill();
-      if (p.hot) {
-        ctx.strokeStyle = `rgba(${p.rgb[0]},${p.rgb[1]},${p.rgb[2]},${0.5 * (0.5 + 0.5 * Math.sin(t / 250 + p.phase))})`;
-        ctx.beginPath(); ctx.arc(q[0], q[1], r + 3, 0, 7); ctx.stroke();
+    const m = this.mouse;
+    for (const i of order) {
+      const o = i * STRIDE, p = this.pts[i];
+      const x = cur[o], y = cur[o + 1], d = cur[o + 2], a = cur[o + 4];
+      if (a <= 0.01) continue;
+      const r = Math.max(0.6, p.size * cur[o + 3] * 0.55);
+      ctx.fillStyle = rgba(p.rgb, ((0.35 + d * 0.65) * a).toFixed(3));
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      if (p.hot && a > 0.3) {
+        ctx.strokeStyle = rgba(p.rgb, (0.5 * a * (0.5 + 0.5 * Math.sin(t / 250 + p.phase))).toFixed(3));
+        ctx.beginPath(); ctx.arc(x, y, r + 3, 0, TAU); ctx.stroke();
       }
-      if (this.mouse) { const dx = q[0] - this.mouse.x, dy = q[1] - this.mouse.y, d = dx * dx + dy * dy; if (d < nd && depth > 0.3) { nd = d; near = [p, q]; } }
+      if (m && d > 0.3 && a > 0.2) { const dx = x - m.x, dy = y - m.y, dd = dx * dx + dy * dy; if (dd <= nd) { nd = dd; near = i; } }
     }
+    if (mode.overlay) mode.overlay(ctx, V, this.trans ? fade : 1, sec, this.pts);
 
-    // 大型股標籤
-    ctx.font = '10px "PingFang TC", sans-serif'; ctx.textAlign = 'left';
-    const byId = new Map(proj.map((x) => [x[0].id, x]));
+    // 大型股標籤（過場中先藏起來）
     const placed = [];
-    const free = (x, y, w) => { if (placed.some((b) => x < b[0] + b[2] && x + w > b[0] && Math.abs(y - b[1]) < 14)) return false; placed.push([x, y, w]); return true; };
-    for (const id of this.labels ?? []) {
-      const e = byId.get(id); if (!e) continue;
-      const [p, q] = e; if (q[2] > -0.1) continue;
-      if (!free(q[0] + 18, q[1] - 12, ctx.measureText(p.name).width + 50)) continue;
-      ctx.strokeStyle = 'rgba(201,214,232,.35)'; ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.lineTo(q[0] + 12, q[1] - 12); ctx.lineTo(q[0] + 18, q[1] - 12); ctx.stroke();
-      ctx.fillStyle = '#eaf3ff'; ctx.fillText(p.name, q[0] + 20, q[1] - 9);
-      ctx.fillStyle = `rgb(${p.rgb})`; ctx.fillText((p.pct > 0 ? '+' : '') + p.pct.toFixed(2) + '%', q[0] + 20 + ctx.measureText(p.name).width + 4, q[1] - 9);
+    const free = (x, y, w, h = 14) => { if (x < 2 || x + w > V.w - 2 || y < 9 || y > V.h - 9 || placed.some((b) => x < b[0] + b[2] && x + w > b[0] && Math.abs(y - b[1]) < Math.max(h, b[3]))) return false; placed.push([x, y, w, h]); return true; };
+    if (!this.trans) {
+      ctx.font = '10px "PingFang TC", sans-serif'; ctx.textAlign = 'left'; ctx.lineWidth = 1;
+      for (const i of this.labels.slice(0, mode.stockLabels ?? 10)) {
+        const o = i * STRIDE, p = this.pts[i];
+        if (cur[o + 2] < 0.55 || cur[o + 4] < 0.5) continue;
+        const x = cur[o], y = cur[o + 1];
+        const pct = signed(p.pct, 2);
+        if (!free(x + 18, y - 12, ctx.measureText(p.name + pct).width + 8)) continue;
+        ctx.strokeStyle = 'rgba(201,214,232,.35)'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 12, y - 12); ctx.lineTo(x + 18, y - 12); ctx.stroke();
+        ctx.fillStyle = '#eaf3ff'; ctx.fillText(p.name, x + 20, y - 9);
+        ctx.fillStyle = `rgb(${p.rgb})`; ctx.fillText(pct, x + 20 + ctx.measureText(p.name).width + 4, y - 9);
+      }
     }
-    // 產業標籤
-    ctx.font = '600 10.5px "PingFang TC", sans-serif';
-    for (const c of this.clusters) {
-      if (!c.c) continue;
-      const q = P(c.c.map((v) => v * 1.32)); if (q[2] > 0.1) continue;
-      const txt = `${c.name.replace(/業$/, '')} ${c.pct > 0 ? '+' : ''}${c.pct.toFixed(1)}%`;
-      const w = ctx.measureText(txt).width + 10;
-      if (!free(q[0] - w / 2, q[1], w)) continue;
-      ctx.fillStyle = 'rgba(4,6,11,.7)'; ctx.fillRect(q[0] - w / 2, q[1] - 8, w, 15);
-      ctx.strokeStyle = c.pct >= 0 ? 'rgba(255,77,94,.6)' : 'rgba(32,214,138,.6)'; ctx.strokeRect(q[0] - w / 2 + .5, q[1] - 7.5, w - 1, 14);
-      ctx.fillStyle = '#dbe7f7'; ctx.textAlign = 'center'; ctx.fillText(txt, q[0], q[1] + 3.5); ctx.textAlign = 'left';
-    }
+    // 各模式自己的產業標籤／刻度
+    if (from && fade < 1) from.front(ctx, V, 1 - fade, sec, free);
+    mode.front(ctx, V, this.trans ? fade : 1, sec, free);
 
     // 滑鼠提示
-    this.hover = near ? near[0] : null;
-    if (near && !this.drag) {
-      const [p, q] = near;
-      ctx.strokeStyle = '#3ee8ff'; ctx.beginPath(); ctx.arc(q[0], q[1], 8, 0, 7); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(q[0] - 14, q[1]); ctx.lineTo(q[0] - 9, q[1]); ctx.moveTo(q[0] + 9, q[1]); ctx.lineTo(q[0] + 14, q[1]); ctx.stroke();
+    this.hover = near !== null ? this.pts[near] : null;
+    if (near !== null && !this.drag) {
+      const p = this.pts[near], x = cur[near * STRIDE], y = cur[near * STRIDE + 1];
+      ctx.strokeStyle = '#3ee8ff'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(x, y, 8, 0, TAU); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 14, y); ctx.lineTo(x - 9, y); ctx.moveTo(x + 9, y); ctx.lineTo(x + 14, y); ctx.stroke();
       const tip = this.tip; tip.style.display = 'block';
-      tip.style.left = Math.min(q[0] + 16, this.w - 190) + 'px'; tip.style.top = q[1] + 20 + 'px';
-      tip.innerHTML = `<b>${p.id} ${p.name}</b>　<span style="color:rgb(${p.rgb})">${p.pct > 0 ? '+' : ''}${p.pct.toFixed(2)}%</span><br><span class="dim">${p.ind} · 收 ${p.close} · ${(p.value / 1e8).toFixed(1)} 億</span>`;
-    } else if (!near) this.tip.style.display = 'none';
+      tip.style.left = Math.max(4, Math.min(x + 16, this.w - 200)) + 'px';
+      tip.style.top = (y > this.h - 70 ? y - 54 : y + 20) + 'px';
+      const extra = mode.describe ? mode.describe(p, near) : '';
+      tip.innerHTML = `<b>${p.id} ${p.name}</b>　<span style="color:rgb(${p.rgb})">${signed(p.pct, 2)}</span><br><span class="dim">${p.ind} · 收 ${p.close} · ${(p.value / 1e8).toFixed(1)} 億${extra ? ' · ' + extra : ''}</span>`;
+    } else if (near === null) this.tip.style.display = 'none';
   }
 }
