@@ -3,6 +3,7 @@
 import { pctColor, rgba, signed, rng, hash, clamp, lerp, easeInOut, TAU } from './viz/util.js';
 import { SphereMode } from './viz/sphere.js';
 import { PulseWallMode } from './viz/pulsewall.js';
+import { ClusterMode } from './viz/cluster.js';
 
 const STRIDE = 5; // 每顆粒子輸出：x, y, depth(0 遠～1 近), scale, alpha
 const TRANS_MS = 2000, STAGGER = 0.38;
@@ -12,7 +13,7 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 export class Galaxy {
   constructor(canvas, tip, onPick) {
     this.cv = canvas; this.tip = tip; this.onPick = onPick;
-    this.modes = [new SphereMode(), new PulseWallMode()];
+    this.modes = [new SphereMode(), new PulseWallMode(), new ClusterMode()];
     const q = new URLSearchParams(location.search);
     const want = q.get('viz') ?? store.get('galaxy.mode');
     this.mi = Math.max(0, this.modes.findIndex((m) => m.id === want));
