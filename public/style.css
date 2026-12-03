@@ -124,6 +124,32 @@ canvas { display: block; width: 100%; flex: 1; min-height: 0; }
 .g-legend .grad { width: 90px; height: 5px; background: linear-gradient(90deg, var(--down), #3a4a60, var(--up)); }
 .tip { position: absolute; pointer-events: none; display: none; padding: 5px 8px; font-size: 11px; background: rgba(4,6,11,.92); border: 1px solid var(--cyan); box-shadow: 0 0 14px rgba(62,232,255,.25); white-space: nowrap; z-index: 5; }
 .tip b { color: #fff; }
+/* 星系疊加層：我的持股／自選股 */
+.vtabs button { padding: 1px 6px; } /* 多了「持股」開關，按鈕稍微縮窄才放得下 */
+.vtabs button.mine { margin-left: 4px; white-space: nowrap; }
+/* 工具列太擠時，左邊的「檔數 · 產業數」標籤先縮短（省略號），按鈕不被擠出去 */
+.p-main [data-galaxy-bar] { min-width: 0; }
+.p-main [data-galaxy-bar] > .tag { flex: 0 1 auto; min-width: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vtabs button.mine.on { color: #ffd166; background: transparent; border-color: #ffd166; }
+.g-mine { position: absolute; right: 10px; bottom: 8px; max-width: min(46%, 420px); padding: 5px 8px; font-size: 10.5px; line-height: 1.5; color: #c7d4e6; background: rgba(4,6,11,.8); border: 1px solid rgba(255,209,102,.45); pointer-events: none; white-space: normal; z-index: 4; }
+.g-mine .mh { color: #ffd166; font-weight: 600; }
+.g-mine .ml { display: flex; align-items: center; gap: 4px; }
+.g-mine .mm { color: #9fb1c8; }
+.g-mine .dim { color: var(--dim); }
+.g-mine i.ring { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid; }
+.g-mine i.ring.up { border-color: rgb(255,77,94); } .g-mine i.ring.dn { border-color: rgb(32,214,138); margin-right: 2px; }
+.g-mine i.ring.anc { border-color: rgb(255,95,210); } .g-mine i.ring.w { border: 1.5px dashed rgb(159,216,255); }
+.tip .mine-tip { color: #ffd166; } .tip .mine-tip.w { color: rgb(159,216,255); }
+@media (max-width: 640px) {
+  /* 窄畫面：圖例只留標題、沒畫到的代號和自選股，放在左下色條上面 */
+  .g-mine { left: 8px; right: auto; bottom: 30px; max-width: 70%; font-size: 9.5px; padding: 3px 6px; }
+  .g-mine .ml:not(:last-child), .g-mine .mm .nm { display: none; }
+  /* 工具列放不下：展示模式的按鈕列換到第二行，還是太長就左右滑動（不然「持股」開關會被擠出畫面） */
+  .p-main.on-showcase h3 { flex-wrap: wrap; row-gap: 4px; }
+  .p-main [data-galaxy-bar] { flex: 1 0 100%; order: 3; }
+  .p-main [data-galaxy-bar] .hint { display: none; }
+  .p-main [data-galaxy-bar] .vtabs { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+}
 
 /* 訊號表 */
 .sig-head, .sig-row { display: grid; grid-template-columns: 92px 58px 58px 1fr 52px; gap: 6px; align-items: center; }

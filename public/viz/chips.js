@@ -224,6 +224,19 @@ export class ChipsMode {
     }
   }
 
+  // 疊加層（我的持股）：垂直投影到地板的位置（＝外資、投信座標），標籤第二行寫籌碼概況
+  overlayHint = '洋紅圈＝持股在地板的投影（左右＝外資、前後＝投信）';
+  overlayAnchor(i, V) {
+    const d = this.info?.[i];
+    if (!d || d.thin) return null;
+    const K = scaleOf(V), j = i * 3, q = V.P(this.wp[j] * K, -K, this.wp[j + 2] * K);
+    const bs = (v) => (v > 0 ? '買超' : v < 0 ? '賣超' : '持平');
+    const zone = d.zone === 1 ? ' · 土洋同買放量' : d.zone === -1 ? ' · 土洋同賣' : '';
+    return { x: q[0], y: q[1] + shiftOf(V), r: 2, key: 'chips:' + i,
+      note: `外資${bs(d.fx)} · 投信${bs(d.tx)} · 量比 ${d.vr?.toFixed(2) ?? '-'}×${zone}` };
+  }
+  missReason(i) { return !this.h ? '歷史資料準備中' : this.info?.[i] ? '成交值太小，未入圖' : '沒有籌碼資料'; }
+
   // 滑鼠提示多一行籌碼資料
   describe(p, i) {
     const d = this.info?.[i];

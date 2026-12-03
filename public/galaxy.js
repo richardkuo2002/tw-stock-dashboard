@@ -6,6 +6,7 @@ import { PulseWallMode } from './viz/pulsewall.js';
 import { RrgMode } from './viz/rrg.js';
 import { ClusterMode } from './viz/cluster.js';
 import { ChipsMode } from './viz/chips.js';
+import { MineOverlay } from './viz/overlay.js';
 
 const STRIDE = 5; // 每顆粒子輸出：x, y, depth(0 遠～1 近), scale, alpha
 const TRANS_MS = 2000, STAGGER = 0.38;
@@ -13,13 +14,18 @@ const AUTO_MS = 18000;
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 
 export class Galaxy {
-  constructor(canvas, tip, onPick) {
+  // opts.holdings：這個版本有沒有持股資料（本機 server 版才有；靜態版只能疊加自選股）
+  constructor(canvas, tip, onPick, opts = {}) {
     this.cv = canvas; this.tip = tip; this.onPick = onPick;
+    this.mine = new MineOverlay(!!opts.holdings);
+    this.loadHoldings = opts.holdings ? opts.loadHoldings ?? null : null;
     this.modes = [new SphereMode(), new PulseWallMode(), new RrgMode(), new ClusterMode(), new ChipsMode()];
     const q = new URLSearchParams(location.search);
     const want = q.get('viz') ?? store.get('galaxy.mode');
     this.mi = Math.max(0, this.modes.findIndex((m) => m.id === want));
     this.auto = (q.get('auto') ?? store.get('galaxy.auto') ?? '1') !== '0';
+    // 疊加層：網址 &overlay= 優先（不寫回記憶），其次 localStorage，預設關
+    this.overlay = this.mine.normalize(q.get('overlay')) ?? this.mine.normalize(store.get('galaxy.overlay')) ?? 'off';
     this.autoAt = performance.now();
     this.yaw = 0.4; this.pitch = this.mode.pitch; this.vyaw = 0.0018;
     this.drag = null; this.hover = null; this.mouse = null;
@@ -71,6 +77,8 @@ export class Galaxy {
         vk: Math.sqrt(value / maxV), q: rank[i], seed: r(), phase: r() * TAU, delay: r() * STAGGER, swirl: r() < 0.5 ? -1 : 1, hot: Math.abs(pct) >= 9.5 };
     });
     this.industries = industries;
+    this.mine.setPoints(this.pts);
+    this.holdStale = true; this.needHoldings();
     for (const m of this.modes) { m.setData(this.pts, industries); m.out = new Float32Array(this.pts.length * STRIDE); }
     this.labels = [...this.pts].map((p, i) => [p.value, i]).sort((a, b) => b[0] - a[0]).slice(0, 10).map((x) => x[1]);
     this.order = this.pts.map((_, i) => i);
@@ -83,6 +91,23 @@ export class Galaxy {
     });
     this.cur = new Float32Array(this.pts.length * STRIDE);
     this.trans = { from: null, snap, t0: performance.now(), dur: prev.size ? 1600 : 2200 };
+  }
+
+  // 疊加層的資料：持股（本機 /api/portfolio 的 holdings，失敗時傳 null 和原因）與自選股（快照的 signals）
+  setHoldings(list, err) { this.mine.setHoldings(list, err); }
+  setWatch(list) { this.mine.setWatch(list); }
+  // 疊加層要顯示持股、而且資料過期（新快照）時才去讀
+  needHoldings() {
+    if (!this.loadHoldings || !this.holdStale || this.holdBusy || !['hold', 'all'].includes(this.overlay)) return;
+    this.holdStale = false; this.holdBusy = true;
+    Promise.resolve(this.loadHoldings()).catch(() => {}).finally(() => { this.holdBusy = false; });
+  }
+
+  setOverlay(s) {
+    s = this.mine.normalize(s) ?? 'off';
+    this.overlay = s; store.set('galaxy.overlay', s);
+    this.needHoldings();
+    this.syncUI();
   }
 
   // ---------- 模式切換 ----------
@@ -127,7 +152,14 @@ export class Galaxy {
     this.autoBtn.title = `每 ${AUTO_MS / 1000} 秒自動換一種主視覺（滑鼠停在星系上時暫停）`;
     this.autoBtn.addEventListener('click', () => this.setAuto(!this.auto));
     bar.append(this.autoBtn);
+    this.mineBtn = document.createElement('button');
+    this.mineBtn.type = 'button'; this.mineBtn.className = 'mine'; this.mineBtn.title = this.mine.title();
+    this.mineBtn.addEventListener('click', () => { const S = this.mine.states; this.setOverlay(S[(S.indexOf(this.overlay) + 1) % S.length]); });
+    bar.append(this.mineBtn);
     h3.append(bar);
+    this.mineEl = document.createElement('div');
+    this.mineEl.className = 'g-mine';
+    this.cv.parentElement.append(this.mineEl);
     window.addEventListener('keydown', (e) => {
       if (this.paused || e.target.closest?.('input,textarea')) return;
       if (e.key === '[' || e.key === ']') this.setMode(this.mi + (e.key === ']' ? 1 : -1), true);
@@ -140,6 +172,8 @@ export class Galaxy {
     this.btns.forEach((b, i) => b.classList.toggle('on', i === this.mi));
     this.autoBtn.classList.toggle('on', this.auto);
     this.autoBtn.textContent = this.auto ? '輪播 ON' : '輪播 OFF';
+    this.mineBtn.classList.toggle('on', this.overlay !== 'off');
+    this.mineBtn.textContent = this.mine.label(this.overlay);
     if (this.hintEl) this.hintEl.textContent = this.mode.hint;
     if (this.legendNote) this.legendNote.textContent = this.mode.legend;
     this.cv.style.cursor = this.mode.rotate ? '' : 'crosshair';
@@ -283,6 +317,13 @@ export class Galaxy {
     if (from && fade < 1) from.front(ctx, V, 1 - fade, sec, free);
     mode.front(ctx, V, this.trans ? fade : 1, sec, free);
 
+    // 我的持股／自選股疊加層（在所有模式之上）
+    const mres = this.mine.draw(ctx, V, this.overlay, cur, this.pts, mode, this.trans ? Math.max(0.35, fade) : 1, !!this.trans, sec, free);
+    if (this.mineEl) {
+      const html = this.mine.legendHtml(this.overlay, mres, mode);
+      if (html !== this.mineHtml) { this.mineHtml = html; this.mineEl.innerHTML = html; this.mineEl.style.display = html ? '' : 'none'; }
+    }
+
     // 模式自己的提示（例如產業圓圈）：mode.pickExtra(滑鼠或 null, V) 回傳 { x, y, r, html }，有的話優先於個股提示
     const ex = mode.pickExtra ? mode.pickExtra(m && !this.drag && !this.trans ? m : null, V) : null;
     if (ex) {
@@ -302,7 +343,7 @@ export class Galaxy {
       ctx.beginPath(); ctx.moveTo(x - 14, y); ctx.lineTo(x - 9, y); ctx.moveTo(x + 9, y); ctx.lineTo(x + 14, y); ctx.stroke();
       const tip = this.tip; tip.style.display = 'block';
       const extra = mode.describe ? mode.describe(p, near) : '';
-      tip.innerHTML = `<b>${p.id} ${p.name}</b>　<span style="color:rgb(${p.rgb})">${signed(p.pct, 2)}</span><br><span class="dim">${p.ind} · 收 ${p.close} · ${(p.value / 1e8).toFixed(1)} 億${extra ? ' · ' + extra : ''}</span>`;
+      tip.innerHTML = `<b>${p.id} ${p.name}</b>　<span style="color:rgb(${p.rgb})">${signed(p.pct, 2)}</span><br><span class="dim">${p.ind} · 收 ${p.close} · ${(p.value / 1e8).toFixed(1)} 億${extra ? ' · ' + extra : ''}</span>${this.mine.tipLine(this.overlay, p)}`;
       // 依提示框實際大小擺放（模式的 describe 可能多加幾行）
       const tw = Math.max(200, tip.offsetWidth + 4), th = Math.max(50, tip.offsetHeight + 4);
       tip.style.left = Math.max(4, Math.min(x + 16, this.w - tw)) + 'px';

@@ -201,6 +201,17 @@ export class ClusterMode {
     }
   }
 
+  // 疊加層（我的持股）：持股所屬分群的中心；脫隊的話註明
+  overlayHint = '洋紅圈＝持股所屬的分群（走勢相近的一群股票）';
+  overlayAnchor(i, V) {
+    const nd = this.node?.[i], g = nd && this.byId?.get(nd.cluster);
+    if (!g) return null;
+    const q = V.P(g.c[0], g.c[1], g.c[2]), ox = this.outSet?.get(this.pts[i].id);
+    return { x: q[0], y: q[1], r: g.rad * V.S * q[3], key: g.id,
+      note: `${g.tag}群 ${g.size} 檔 · 群今天 ${signed(g.todayMean)}${ox ? ' · 脫隊' : ''}` };
+  }
+  missReason() { return this.hk?.corr ? '成交太少，不列入分群' : '歷史資料準備中'; }
+
   describe(p, i) {
     const nd = this.node?.[i];
     // 引擎會接在「收盤 · 成交值 · 」後面，所以第一段放同一行，其餘換行

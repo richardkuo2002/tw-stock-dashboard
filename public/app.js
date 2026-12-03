@@ -439,6 +439,20 @@ setInterval(() => {
 
 // ---------- 載入 ----------
 let galaxy = null;
+// 星系疊加層的持股：只在本機 server 版讀 /api/portfolio，資料只留在記憶體；
+// 星系只在疊加層要顯示持股時才呼叫（打開開關、或開著時快照更新）。
+// 沒有持股檔（404）、格式錯誤（422）或失敗時，星系只疊加自選股，不報錯。靜態版不會呼叫這裡。
+async function loadGalaxyHoldings() {
+  try {
+    const r = await fetch('/api/portfolio', { cache: 'no-store' });
+    if (r.status === 404) return galaxy.setHoldings(null, '沒有持股檔（portfolio.json），只顯示自選股');
+    if (!r.ok) return galaxy.setHoldings(null, r.status === 422 ? '持股檔格式有誤，請到「我的持股」分頁查看' : `持股資料讀取失敗（HTTP ${r.status}）`);
+    const j = await r.json();
+    galaxy.setHoldings(Array.isArray(j?.holdings) ? j.holdings : [], null);
+  } catch {
+    galaxy?.setHoldings(null, '持股資料讀取失敗');
+  }
+}
 async function load(first) {
   const st = $('status');
   try {
@@ -450,8 +464,9 @@ async function load(first) {
     intl.update(snap.intl ?? null); $('iTag').textContent = intl.tag();
     if (first) showIndex('TAIEX'); else if (kState.key === 'TAIEX' || kState.key === 'TPEx') showIndex(kState.key);
     drawAll();
-    if (!galaxy) { galaxy = new Galaxy($('cGalaxy'), $('gTip'), (id, name) => showStock(id, name)); galaxy.setPaused(view !== 'showcase'); }
+    if (!galaxy) { galaxy = new Galaxy($('cGalaxy'), $('gTip'), (id, name) => showStock(id, name), { holdings: !STATIC, loadHoldings: STATIC ? null : loadGalaxyHoldings }); galaxy.setPaused(view !== 'showcase'); }
     galaxy.setData(snap.stocks, snap.industries);
+    galaxy.setWatch(snap.signals.map((s) => ({ id: s.id, name: s.name })));
     if (first) {
       await probePortfolio();
       if (view === 'portfolio') loadPortfolio();
