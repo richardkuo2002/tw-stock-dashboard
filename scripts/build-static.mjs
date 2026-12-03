@@ -6,9 +6,9 @@
 //   STOCK_TOP_N     除了自選股以外，再預先產生「成交值前 N 大」個股（預設：無 token 100、有 token 250）
 //   STOCK_CONCURRENCY  同時抓幾檔個股（預設 3）
 //   OUT_DIR         輸出目錄（預設 dist）
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 
 const ROOT = new URL('../', import.meta.url).pathname;
 
@@ -35,6 +35,43 @@ const CONCURRENCY = Math.max(1, Number(process.env.STOCK_CONCURRENCY ?? 3));
 const t0 = Date.now();
 const log = (...a) => console.log(`[build ${((Date.now() - t0) / 1000).toFixed(1).padStart(5)}s]`, ...a);
 const fail = (msg) => { console.error(`\n✖ 建置失敗：${msg}\n`); process.exit(1); };
+
+// ---------- 0. 隱私防護：持股資料絕對不能進靜態版 ----------
+// 我的持股（portfolio.json、/api/portfolio）只給本機 node server.mjs 使用。
+// 這裡不載入 lib/portfolio.mjs，也不呼叫 /api/portfolio；另外掃描 public/ 與 dist/，發現持股資料就讓建置失敗。
+const LOCAL_ONLY = new Set(['portfolio-test.html']); // 只給本機測試用的頁面，不複製到 dist
+const HOLDING_PATTERNS = [
+  // portfolio.json 的格式：同一個物件裡同時有 "shares" 和 "cost"
+  /\{[^{}]*"shares"\s*:\s*[\d.]+[^{}]*"cost"\s*:\s*[\d.]+[^{}]*\}/,
+  /\{[^{}]*"cost"\s*:\s*[\d.]+[^{}]*"shares"\s*:\s*[\d.]+[^{}]*\}/,
+  // /api/portfolio 的回應（被存成靜態檔的話）
+  /"costBasis"\s*:/,
+];
+async function walk(dir) {
+  const out = [];
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...(await walk(p)));
+    else out.push(p);
+  }
+  return out;
+}
+async function assertNoHoldings(dir, label, { allowLocalOnly = false } = {}) {
+  const problems = [];
+  for (const file of await walk(dir)) {
+    const rel = relative(dir, file);
+    const name = basename(file);
+    if (/portfolio.*\.json$/i.test(name)) problems.push(`${rel}：持股檔不能放在${label}`);
+    if (!allowLocalOnly && LOCAL_ONLY.has(name)) problems.push(`${rel}：本機測試頁不能出現在${label}`);
+    if (/(^|\/)api(\/|$)/.test(rel)) problems.push(`${rel}：${label}不能有 api/ 目錄（/api/portfolio 不能被靜態化）`);
+    if (/\.(json|js|mjs|html|txt|csv)$/i.test(name)) {
+      const text = await readFile(file, 'utf8');
+      if (HOLDING_PATTERNS.some((re) => re.test(text))) problems.push(`${rel}：內容看起來是持股資料（同時有 shares 與 cost，或 costBasis）`);
+    }
+  }
+  if (problems.length) fail(`${label} 裡發現持股相關資料，為了保護隱私停止建置：\n  - ${problems.join('\n  - ')}`);
+}
+await assertNoHoldings(join(ROOT, 'public'), 'public/（靜態版的來源）', { allowLocalOnly: true });
 
 log(`FinMind token：${hasToken ? '有' : '沒有（使用免登入額度）'}，個股：自選股 ${config.watchlist.length} 檔 + 成交值前 ${TOP_N} 大`);
 
@@ -74,7 +111,7 @@ if (!snap.stocks.length) {
 // ---------- 2. 輸出靜態檔 ----------
 await rm(OUT, { recursive: true, force: true });
 await mkdir(join(OUT, 'data', 'stock'), { recursive: true });
-await cp(join(ROOT, 'public'), OUT, { recursive: true });
+await cp(join(ROOT, 'public'), OUT, { recursive: true, filter: (src) => !LOCAL_ONLY.has(basename(src)) });
 
 // 在 dist 的 index.html 注入靜態版標記（不改 public/index.html 原檔）
 const htmlPath = join(OUT, 'index.html');
@@ -131,5 +168,8 @@ const meta = {
   stocks: done.sort(),
 };
 await writeFile(join(OUT, 'data', 'meta.json'), JSON.stringify(meta));
+
+// 最後再掃一次整個 dist/，確定沒有任何持股資料
+await assertNoHoldings(OUT, 'dist/');
 
 log(`完成：${OUT}（個股 ${done.length}/${ids.length} 檔）`);

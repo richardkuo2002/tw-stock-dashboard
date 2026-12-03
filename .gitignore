@@ -3,3 +3,9 @@ data/cache/
 .env
 .DS_Store
 dist/
+
+# 我的持股：只留在這台電腦，絕對不能進 repo（範例檔 portfolio.example.json 例外）
+portfolio.json
+portfolio*.json
+**/portfolio*.json
+!/portfolio.example.json

@@ -16,9 +16,12 @@ if (existsSync(envFile)) {
 const { buildSnapshot } = await import('./lib/snapshot.mjs');
 const { stockHistory } = await import('./lib/sources.mjs');
 const { signalsFor } = await import('./lib/snapshot.mjs');
+const { loadPortfolio, computePortfolio, PortfolioError } = await import('./lib/portfolio.mjs');
 
 const config = JSON.parse(await readFile(new URL('./config.json', import.meta.url), 'utf8'));
 const PORT = Number(process.env.PORT ?? config.port ?? 5173);
+// 只聽本機：同一個網路的其他電腦連不到（持股資料只給這台電腦看）
+const HOST = '127.0.0.1';
 const PUBLIC = new URL('./public/', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
@@ -38,11 +41,32 @@ const send = (res, code, body, type = 'application/json; charset=utf-8') => {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
 
+// 我的持股：每次都重新讀檔，改完 portfolio.json 重新整理就生效
+async function portfolioApi(req, res) {
+  // 擋掉 DNS rebinding：Host 必須是本機名稱，其他網站的網頁就算騙瀏覽器連到 127.0.0.1 也拿不到持股
+  const host = (req.headers.host ?? '').replace(/:\d+$/, '');
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return send(res, 403, { error: '持股資料只開放本機（localhost）讀取' });
+  let lots;
+  try {
+    lots = await loadPortfolio();
+  } catch (e) {
+    if (!(e instanceof PortfolioError)) throw e;
+    return send(res, e.code === 'missing' ? 404 : 422, { error: e.message, code: e.code, details: e.details });
+  }
+  const s = await getSnapshot().catch(() => null);
+  const ids = [...new Set(lots.map((l) => l.id))];
+  const hist = {};
+  await Promise.all(ids.map(async (id) => { try { hist[id] = await stockHistory(id); } catch {} }));
+  const signalOf = (h, name) => { try { return signalsFor(h, name); } catch { return null; } };
+  return send(res, 200, { ...computePortfolio(lots, s, hist, signalOf), snapshotAt: s?.generatedAt ?? null });
+}
+
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/api/snapshot') return send(res, 200, await getSnapshot());
-    const m = url.pathname.match(/^\/api\/stock\/([1-9]\d{3})$/);
+    if (url.pathname === '/api/portfolio') return await portfolioApi(req, res);
+    const m = url.pathname.match(/^\/api\/stock\/(\d{4,6}[A-Z]?)$/);
     if (m) {
       const h = await stockHistory(m[1]);
       return send(res, 200, { ...h, signal: signalsFor(h, url.searchParams.get('name') ?? m[1]) });
@@ -56,7 +80,7 @@ createServer(async (req, res) => {
     console.error(err);
     return send(res, 500, { error: err.message });
   }
-}).listen(PORT, () => {
-  console.log(`台股戰情室：http://localhost:${PORT}`);
+}).listen(PORT, HOST, () => {
+  console.log(`台股戰情室：http://localhost:${PORT}（只開放本機連線）`);
   getSnapshot().catch((e) => console.error('預先載入失敗：', e.message));
 });

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的持股（本機測試頁）</title>
+<!-- 只給本機測試 public/portfolio.js 用；scripts/build-static.mjs 不會把這個檔案放進靜態版 -->
+<link rel="stylesheet" href="style.css">
+<style>
+  #wrap { height: 100vh; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  #out { flex: none; height: 26px; }
+  #box { flex: 1; min-height: 0; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <section class="panel" id="out"><h3>K 線切換（測試）<span class="tag" id="who">尚未點選</span><span class="hint" id="res">mount 結果：--</span></h3></section>
+  <section class="panel" id="box"><h3>我的持股 <span class="tag">PORTFOLIO · LOCAL ONLY</span></h3><div id="pf" style="flex:1;min-height:0"></div></section>
+</div>
+<script type="module">
+  import { mount, update } from './portfolio.js';
+  const $ = (id) => document.getElementById(id);
+  const snap = await fetch('/api/snapshot').then((r) => r.json()).catch(() => null);
+  const ok = await mount($('pf'), { snap, showStock: (id, name) => { $('who').textContent = `showStock(${id}, ${name})`; } });
+  $('res').textContent = `mount 結果：${ok}`;
+  if (!ok) {
+    const r = await fetch('/api/portfolio').then(async (x) => `HTTP ${x.status}：${(await x.json()).error}`).catch((e) => e.message);
+    $('pf').innerHTML = `<div class="dim" style="padding:20px">分頁會被隱藏。API 回應 ${r.replace(/</g, '&lt;')}</div>`;
+  }
+  window.pfUpdate = () => update(snap);
+</script>
+</body>
+</html>
