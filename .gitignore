@@ -1,5 +1,6 @@
 node_modules/
 data/cache/
+data/history/
 .env
 .DS_Store
 dist/

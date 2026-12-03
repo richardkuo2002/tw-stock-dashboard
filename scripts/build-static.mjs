@@ -1,5 +1,5 @@
 // 產生 GitHub Pages 用的靜態版：node scripts/build-static.mjs
-// 輸出 dist/：public/ 全部檔案 + data/snapshot.json + data/stock/<id>.json + data/meta.json
+// 輸出 dist/：public/ 全部檔案 + data/snapshot.json + data/stock/<id>.json + data/history.json + data/meta.json
 //
 // 環境變數（皆選填）：
 //   FINMIND_TOKEN   FinMind token，有的話每小時額度較高，會多產生幾檔個股
@@ -23,6 +23,7 @@ if (existsSync(envFile)) {
 
 const { buildSnapshot, signalsFor } = await import('../lib/snapshot.mjs');
 const { stockHistory } = await import('../lib/sources.mjs');
+const { updateHistory, buildHistory, stats: historyStats } = await import('../lib/history.mjs');
 
 const config = JSON.parse(await readFile(join(ROOT, 'config.json'), 'utf8'));
 const OUT = join(ROOT, process.env.OUT_DIR ?? 'dist');
@@ -108,6 +109,10 @@ if (!snap.stocks.length) {
   fail('全市場行情抓不到（證交所 MI_INDEX 與櫃買 OpenAPI 都失敗），星系、熱力圖、排行都會是空的。');
 }
 
+// ---------- 1b. 全市場歷史資料（證交所／櫃買，和下面的 FinMind 個股同時進行） ----------
+// 快照已經抓完證交所當日資料才開始，避免同時對證交所發太多請求
+const historyP = updateHistory({ log }).catch((e) => ({ error: e.message }));
+
 // ---------- 2. 輸出靜態檔 ----------
 await rm(OUT, { recursive: true, force: true });
 await mkdir(join(OUT, 'data', 'stock'), { recursive: true });
@@ -160,12 +165,32 @@ if (failed.length) {
   if (quotaHit) console.warn(`  FinMind 額度用完：${quotaHit}（可設定 FINMIND_TOKEN 或調低 STOCK_TOP_N）`);
 }
 
+// ---------- 4. 歷史衍生資料 ----------
+const historyRun = await historyP;
+let historyMeta = null;
+try {
+  const h = await buildHistory();
+  if (!h) throw new Error(historyRun.error ?? '沒有任何歷史資料');
+  await writeFile(join(OUT, 'data', 'history.json'), JSON.stringify(h));
+  historyMeta = {
+    asOf: h.asOf, days: h.dates.length, liquid: h.liquidCount, industries: h.industries.length,
+    clusters: h.corr?.clusters.length ?? 0, outliers: h.corr?.outliers.length ?? 0,
+    fetched: historyRun.saved ?? 0, requests: historyStats.requests, retries: historyStats.retries, blocked: historyStats.blocked,
+    seconds: historyRun.ms ? Math.round(historyRun.ms / 1000) : null, failed: historyRun.failed?.length ?? 0,
+  };
+  log(`歷史資料：${JSON.stringify(historyMeta)}`);
+  if (h.dates.length < 60) console.warn(`⚠ 歷史資料只有 ${h.dates.length} 天（目標 70），報酬序列與分群需要至少 60 天`);
+} catch (e) {
+  console.warn(`⚠ 歷史資料沒有產生：${e.message}（其他部分照常部署）`);
+}
+
 const meta = {
   mode: 'static',
   generatedAt: snap.generatedAt,
   dates: snap.dates,
   topN: TOP_N,
   stocks: done.sort(),
+  history: historyMeta,
 };
 await writeFile(join(OUT, 'data', 'meta.json'), JSON.stringify(meta));
 

@@ -17,6 +17,7 @@ const { buildSnapshot } = await import('./lib/snapshot.mjs');
 const { stockHistory } = await import('./lib/sources.mjs');
 const { signalsFor } = await import('./lib/snapshot.mjs');
 const { loadPortfolio, computePortfolio, PortfolioError } = await import('./lib/portfolio.mjs');
+const { getHistory } = await import('./lib/history.mjs');
 
 const config = JSON.parse(await readFile(new URL('./config.json', import.meta.url), 'utf8'));
 const PORT = Number(process.env.PORT ?? config.port ?? 5173);
@@ -66,6 +67,8 @@ createServer(async (req, res) => {
   try {
     if (url.pathname === '/api/snapshot') return send(res, 200, await getSnapshot());
     if (url.pathname === '/api/portfolio') return await portfolioApi(req, res);
+    // 全市場歷史衍生資料（類股輪動、相關分群、籌碼）；第一次會在背景補 70 天，期間回傳 status.ready=false
+    if (url.pathname === '/api/history') return send(res, 200, await getHistory());
     const m = url.pathname.match(/^\/api\/stock\/(\d{4,6}[A-Z]?)$/);
     if (m) {
       const h = await stockHistory(m[1]);
