@@ -158,7 +158,7 @@ canvas { display: block; width: 100%; flex: 1; min-height: 0; }
 .g-crumb .gc-back:hover { color: var(--text); border-color: var(--cyan); text-decoration: none; }
 /* 星系縮放：右下角的「－ 倍率 ＋」與操作提示（疊加層圖例出現時由 galaxy.js 往上推） */
 .g-zoom { position: absolute; right: 10px; bottom: 8px; z-index: 4; display: flex; align-items: center; gap: 3px; font-size: 10px; color: var(--dim); }
-.g-zoom .gz-hint { margin-right: 4px; padding: 1px 6px; background: rgba(4,6,11,.6); white-space: nowrap; pointer-events: none; }
+.g-zoom .gz-hint { position: absolute; right: 0; bottom: 27px; padding: 1px 6px; background: rgba(4,6,11,.6); white-space: nowrap; pointer-events: none; } /* 放在按鈕上面一行，不和左下的圖例搶同一行 */
 .g-zoom button { font: 400 12px var(--mono); min-width: 24px; height: 22px; padding: 0 5px; color: var(--dim); background: rgba(4,6,11,.75); border: 1px solid var(--line2); cursor: pointer; }
 .g-zoom button:hover:not(:disabled) { color: var(--text); border-color: var(--cyan); }
 .g-zoom button:disabled { opacity: .35; cursor: default; }
