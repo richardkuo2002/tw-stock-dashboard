@@ -21,14 +21,15 @@ export class RrgMode {
   legend = '圈大小＝成交值 · 常見輪動：順時針（改善→領先→轉弱→落後）';
   rotate = false; pitch = 0.32; stockLabels = 0;
 
-  setData(pts) { this.pts = pts; this.src = null; }
+  // ctx.names：展示模式的產業篩選（Set，只畫這些產業的軌跡）；null＝全部產業
+  setData(pts, industries, ctx) { this.pts = pts; this.names = ctx?.names ?? null; this.src = null; }
 
   // 資料（歷史衍生資料或個股）換了才重算粒子歸屬
   sync() {
     const h = getHistory();
     if (h === this.src && this.pts === this.srcPts) return h;
     this.src = h; this.srcPts = this.pts;
-    const inds = (h?.industries ?? []).filter((d) => d.trail?.length);
+    const inds = (h?.industries ?? []).filter((d) => d.trail?.length && (!this.names || this.names.has(d.name)));
     const maxV = Math.max(1, ...inds.map((d) => d.value));
     let ex = 1, ey = 1;
     for (const d of inds) for (const t of d.trail) { ex = Math.max(ex, Math.abs(t.x - 100)); ey = Math.max(ey, Math.abs(t.y - 100)); }
@@ -164,6 +165,7 @@ export class RrgMode {
     if (!this.inds?.length) {
       const msg = err && !h ? `歷史資料載入失敗：${err}（30 秒後重試）`
         : h && h.status && !h.status.ready ? `歷史資料準備中…（已有 ${h.status.days ?? 0}／${h.status.target ?? 70} 天，產業輪動約需 30 天）`
+        : h && this.names && h.industries?.some((d) => d.trail?.length) ? '選定的產業沒有輪動資料（換個產業或按「全選」）'
         : h ? '沒有產業分類資料，暫時無法畫輪動圖' : '歷史資料準備中…';
       ctx.font = '600 13px "PingFang TC", sans-serif'; ctx.textAlign = 'center';
       // 太寬就在括號前斷成兩行

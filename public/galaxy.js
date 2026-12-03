@@ -7,6 +7,7 @@ import { RrgMode } from './viz/rrg.js';
 import { ClusterMode } from './viz/cluster.js';
 import { ChipsMode } from './viz/chips.js';
 import { MineOverlay } from './viz/overlay.js';
+import { parseFilter, serializeFilter, validFilter, applyFilter, filterLabel, filterTitle } from './viz/filter.js';
 
 const STRIDE = 5; // 每顆粒子輸出：x, y, depth(0 遠～1 近), scale, alpha
 const TRANS_MS = 2000, STAGGER = 0.38;
@@ -26,6 +27,9 @@ export class Galaxy {
     this.auto = (q.get('auto') ?? store.get('galaxy.auto') ?? '1') !== '0';
     // 疊加層：網址 &overlay= 優先（不寫回記憶），其次 localStorage，預設關
     this.overlay = this.mine.normalize(q.get('overlay')) ?? this.mine.normalize(store.get('galaxy.overlay')) ?? 'off';
+    // 產業篩選：網址 &ind= 優先，其次 localStorage；改了會同時寫回兩邊（重新整理、全螢幕錄影都保留）
+    this.filter = parseFilter(q.get('ind') ?? store.get('galaxy.ind'));
+    this.raw = null;
     this.autoAt = performance.now();
     this.yaw = 0.4; this.pitch = this.mode.pitch; this.vyaw = 0.0018;
     this.drag = null; this.hover = null; this.mouse = null;
@@ -58,7 +62,47 @@ export class Galaxy {
     if (!this.raf) this.raf = requestAnimationFrame((t) => this.frame(t));
   }
 
+  // 新快照：先記下全市場的資料，再依產業篩選取出要畫的股票
   setData(stocks, industries) {
+    this.raw = { stocks, industries };
+    this.allIds = new Set(stocks.map((s) => String(s[0])));
+    this.holdStale = true; this.needHoldings();
+    this.apply();
+  }
+
+  // 目前實際生效的篩選（網址打錯的產業名稱會被忽略）
+  get activeFilter() { return this.raw ? validFilter(this.filter, this.raw.industries) : this.filter; }
+
+  // 持股＋自選股的代號（「只看持股＋自選」用）
+  mineIds() {
+    const ids = new Set(this.mine.watch.map((w) => w.id));
+    if (this.mine.canHold) for (const h of this.mine.holdings ?? []) ids.add(h.id);
+    return ids;
+  }
+
+  apply() {
+    if (!this.raw) return;
+    const f = this.activeFilter;
+    const r = applyFilter(this.raw.stocks, this.raw.industries, f, this.mineIds());
+    this.fnames = r.names;
+    this.build(r.stocks, r.industries, { names: r.names, kind: f.kind });
+    this.syncUI(); this.renderIndPanel();
+  }
+
+  setFilter(f) {
+    this.filter = f;
+    const s = serializeFilter(f);
+    store.set('galaxy.ind', s);
+    try { // 網址同步：其他參數（view、viz、auto…）照舊
+      const u = new URL(location.href);
+      if (s) u.searchParams.set('ind', s); else u.searchParams.delete('ind');
+      history.replaceState(history.state, '', u);
+    } catch {}
+    this.needHoldings();
+    this.apply();
+  }
+
+  build(stocks, industries, ctx) {
     // 舊畫面上每顆粒子的位置，用來讓更新資料時也平滑流過去（第一次載入則從中心噴出）
     const prev = new Map(this.pts.map((p, i) => [p.id, i]));
     const oldCur = this.cur;
@@ -77,9 +121,8 @@ export class Galaxy {
         vk: Math.sqrt(value / maxV), q: rank[i], seed: r(), phase: r() * TAU, delay: r() * STAGGER, swirl: r() < 0.5 ? -1 : 1, hot: Math.abs(pct) >= 9.5 };
     });
     this.industries = industries;
-    this.mine.setPoints(this.pts);
-    this.holdStale = true; this.needHoldings();
-    for (const m of this.modes) { m.setData(this.pts, industries); m.out = new Float32Array(this.pts.length * STRIDE); }
+    this.mine.setPoints(this.pts, ctx.names || ctx.kind !== 'all' ? this.allIds : null);
+    for (const m of this.modes) { m.setData(this.pts, industries, ctx); m.out = new Float32Array(this.pts.length * STRIDE); }
     this.labels = [...this.pts].map((p, i) => [p.value, i]).sort((a, b) => b[0] - a[0]).slice(0, 10).map((x) => x[1]);
     this.order = this.pts.map((_, i) => i);
 
@@ -94,11 +137,12 @@ export class Galaxy {
   }
 
   // 疊加層的資料：持股（本機 /api/portfolio 的 holdings，失敗時傳 null 和原因）與自選股（快照的 signals）
-  setHoldings(list, err) { this.mine.setHoldings(list, err); }
-  setWatch(list) { this.mine.setWatch(list); }
+  // 「只看持股＋自選」時，名單變了要重新篩選
+  setHoldings(list, err) { this.mine.setHoldings(list, err); if (this.filter.kind === 'mine') this.apply(); }
+  setWatch(list) { this.mine.setWatch(list); if (this.filter.kind === 'mine') this.apply(); }
   // 疊加層要顯示持股、而且資料過期（新快照）時才去讀
   needHoldings() {
-    if (!this.loadHoldings || !this.holdStale || this.holdBusy || !['hold', 'all'].includes(this.overlay)) return;
+    if (!this.loadHoldings || !this.holdStale || this.holdBusy || !(['hold', 'all'].includes(this.overlay) || this.filter.kind === 'mine')) return;
     this.holdStale = false; this.holdBusy = true;
     Promise.resolve(this.loadHoldings()).catch(() => {}).finally(() => { this.holdBusy = false; });
   }
@@ -156,7 +200,14 @@ export class Galaxy {
     this.mineBtn.type = 'button'; this.mineBtn.className = 'mine'; this.mineBtn.title = this.mine.title();
     this.mineBtn.addEventListener('click', () => { const S = this.mine.states; this.setOverlay(S[(S.indexOf(this.overlay) + 1) % S.length]); });
     bar.append(this.mineBtn);
+    this.indBtn = document.createElement('button');
+    this.indBtn.type = 'button'; this.indBtn.className = 'g-ind-btn';
+    this.indBtn.setAttribute('aria-haspopup', 'true');
+    this.indBtn.addEventListener('click', () => this.toggleIndPanel());
     h3.append(bar);
+    // 產業按鈕放在按鈕列外面（緊接在後），工具列擠的時候模式按鈕列可以左右滑，這顆不會被擠掉
+    h3.after(this.indBtn);
+    this.bindIndPanel();
     this.mineEl = document.createElement('div');
     this.mineEl.className = 'g-mine';
     this.cv.parentElement.append(this.mineEl);
@@ -174,9 +225,64 @@ export class Galaxy {
     this.autoBtn.textContent = this.auto ? '輪播 ON' : '輪播 OFF';
     this.mineBtn.classList.toggle('on', this.overlay !== 'off');
     this.mineBtn.textContent = this.mine.label(this.overlay);
+    const f = this.activeFilter;
+    this.indBtn.classList.toggle('on', f.kind !== 'all');
+    this.indBtn.textContent = filterLabel(f, this.mine.canHold) + ' ▾';
+    this.indBtn.title = filterTitle(f, this.mine.canHold, this.pts.length);
     if (this.hintEl) this.hintEl.textContent = this.mode.hint;
     if (this.legendNote) this.legendNote.textContent = this.mode.legend;
     this.cv.style.cursor = this.mode.rotate ? '' : 'crosshair';
+  }
+
+  // ---------- 產業選擇器 ----------
+  bindIndPanel() {
+    const el = this.indEl = document.createElement('div');
+    el.className = 'g-ind'; el.hidden = true;
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', '選擇要看的產業');
+    this.cv.parentElement.append(el);
+    el.addEventListener('change', (e) => {
+      if (!e.target.matches('input[type=checkbox]')) return;
+      const boxes = [...el.querySelectorAll('.gi-list input')];
+      const names = new Set(boxes.filter((b) => b.checked).map((b) => b.value));
+      this.setFilter(names.size === boxes.length ? { kind: 'all', names: new Set() } : { kind: 'ind', names });
+    });
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      const act = b.dataset.act;
+      if (act === 'close') return this.toggleIndPanel(false);
+      if (act === 'all') return this.setFilter({ kind: 'all', names: new Set() });
+      if (act === 'none') return this.setFilter({ kind: 'ind', names: new Set() });
+      if (act === 'mine') return this.setFilter(this.filter.kind === 'mine' ? { kind: 'all', names: new Set() } : { kind: 'mine', names: new Set() });
+      if (b.dataset.only) return this.setFilter({ kind: 'ind', names: new Set([b.dataset.only]) });
+    });
+    // 點面板外面或按 Esc 關掉
+    document.addEventListener('pointerdown', (e) => { if (!el.hidden && !el.contains(e.target) && !this.indBtn.contains(e.target)) this.toggleIndPanel(false); });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.hidden) this.toggleIndPanel(false); });
+  }
+
+  toggleIndPanel(open = this.indEl.hidden) {
+    this.indEl.hidden = !open;
+    this.indBtn.setAttribute('aria-expanded', String(open));
+    if (open) { this.indBuilt = null; this.renderIndPanel(); }
+  }
+
+  renderIndPanel() {
+    const el = this.indEl;
+    if (!el || el.hidden) return;
+    const raw = this.raw, f = this.activeFilter;
+    if (this.indBuilt !== raw) {
+      this.indBuilt = raw;
+      const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+      const rows = (raw?.industries ?? []).map((i) => `<div class="gi-row"><label><input type="checkbox" value="${esc(i.name)}"><span class="nm">${esc(i.name)}</span><span class="ct">${i.count} 檔</span><span class="pc ${i.pct > 0 ? 'up' : i.pct < 0 ? 'dn' : ''}">${signed(i.pct ?? 0, 2)}</span></label><button type="button" data-only="${esc(i.name)}" title="只看這個產業">只看</button></div>`).join('');
+      el.innerHTML = `<div class="gi-head"><b>只看選定的產業</b><span class="gi-n dim"></span><button type="button" data-act="close" title="關閉（Esc）">✕</button></div>
+        <div class="gi-acts"><button type="button" data-act="all">全選</button><button type="button" data-act="none">清除</button><button type="button" data-act="mine" class="gi-mine">${this.mine.canHold ? '只看持股＋自選' : '只看自選股'}</button></div>
+        <div class="gi-list">${rows || '<div class="dim">資料載入中…</div>'}</div>
+        <div class="gi-foot dim">可多選 · 依成交值排序 · 篩選會記在網址（&amp;ind=）與這台瀏覽器，輪播時維持不變</div>`;
+    }
+    for (const b of el.querySelectorAll('.gi-list input')) b.checked = f.kind === 'all' || (f.kind === 'ind' && f.names.has(b.value));
+    el.querySelector('.gi-mine')?.classList.toggle('on', f.kind === 'mine');
+    const n = el.querySelector('.gi-n');
+    if (n) n.textContent = f.kind === 'all' ? `全部 ${this.pts.length} 檔` : f.kind === 'mine' ? `${this.pts.length} 檔（${this.fnames?.size ?? 0} 個產業）` : `已選 ${f.names.size} 個產業 · ${this.pts.length} 檔`;
   }
 
   bindPointer() {
@@ -217,6 +323,19 @@ export class Galaxy {
     return { w: this.w, h: this.h, cx, cy: cyy, S, yaw: this.yaw, pitch: this.pitch, P, portrait: this.h > this.w * 1.05 };
   }
 
+  // 篩選後一檔都沒有：在中間說明原因
+  drawEmpty(ctx) {
+    const f = this.activeFilter;
+    const msg = f.kind === 'mine'
+      ? (this.mine.canHold && this.holdBusy ? '讀取持股中…' : this.mine.canHold ? '持股和自選股都不在今天的快照裡' : '今天沒有自選股')
+      : '還沒選產業：在上方「產業」選單勾選要看的產業，或按「全選」';
+    ctx.font = '600 13px "PingFang TC", sans-serif'; ctx.textAlign = 'center';
+    const w = Math.min(this.w - 16, ctx.measureText(msg).width + 28);
+    ctx.fillStyle = 'rgba(4,6,11,.8)'; ctx.fillRect(this.w / 2 - w / 2, this.h / 2 - 16, w, 30);
+    ctx.strokeStyle = 'rgba(62,232,255,.45)'; ctx.strokeRect(this.w / 2 - w / 2 + .5, this.h / 2 - 15.5, w - 1, 29);
+    ctx.fillStyle = '#cfe9ff'; ctx.fillText(msg, this.w / 2, this.h / 2 + 4, this.w - 28); ctx.textAlign = 'left';
+  }
+
   frame(t) {
     if (this.paused) { this.raf = null; return; }
     this.raf = requestAnimationFrame((tt) => this.frame(tt));
@@ -230,7 +349,11 @@ export class Galaxy {
     const ctx = this.cv.getContext('2d');
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
-    if (!this.pts.length) return;
+    if (!this.pts.length) {
+      this.tip.style.display = 'none'; this.hover = null;
+      if (this.raw?.stocks.length) this.drawEmpty(ctx);
+      return;
+    }
     const sec = t / 1000;
 
     // 自動輪播（滑鼠在星系上或拖曳中時暫停）

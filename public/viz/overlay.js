@@ -44,7 +44,8 @@ export class MineOverlay {
     return this.canHold ? '在星系上標出我的持股（實線圈）與自選股（虛線圈）：關 → 持股 → 持股＋自選' : '在星系上標出自選股（虛線圈）；靜態版沒有持股資料';
   }
 
-  setPoints(pts) { this.idx = new Map(pts.map((p, i) => [p.id, i])); }
+  // allIds：有產業篩選時傳全市場的代號，用來分辨「被篩掉」和「不在快照」
+  setPoints(pts, allIds) { this.idx = new Map(pts.map((p, i) => [p.id, i])); this.allIds = allIds ?? null; }
 
   // 只取需要的欄位；其他欄位（例如券商同步資訊）一律不碰
   setHoldings(list, err) {
@@ -88,7 +89,7 @@ export class MineOverlay {
     const holds = showHold ? this.holdings ?? [] : [];
     for (const h of holds) {
       const i = this.idx.get(h.id);
-      if (i === undefined) res.miss.push({ h, why: h.etf ? 'ETF 不在全市場快照' : '不在快照' });
+      if (i === undefined) res.miss.push({ h, why: this.allIds?.has(h.id) ? '不在選定產業' : h.etf ? 'ETF 不在全市場快照' : '不在快照' });
       else if (!visible(i)) res.miss.push({ h, why: mode.missReason?.(i) ?? '這個模式沒畫出' });
       else res.hold.push({ h, i });
     }

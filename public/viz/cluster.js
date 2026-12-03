@@ -15,8 +15,9 @@ export class ClusterMode {
   hint = '越近＝走勢越像（已扣掉大盤） · 閃爍＝今天和同群反方向 · 拖曳旋轉';
   legend = '位置＝60 日連動 · 圈＝分群 · 淡點＝成交太少不分群'; rotate = true; pitch = 0.22; stockLabels = 5;
 
-  setData(pts) {
-    this.pts = pts;
+  // ctx.names：展示模式的產業篩選；有篩選時 pts 只有選定產業的股票，分群與脫隊股也只算這些
+  setData(pts, industries, ctx) {
+    this.pts = pts; this.filtered = !!ctx?.names;
     // 每顆粒子的「外圍」位置：資料還沒好時全部用這個，之後給不是流動股的股票用
     this.shell = pts.map((p) => {
       const r = rng(hash(p.id) ^ 0x2c1a);
@@ -47,9 +48,12 @@ export class ClusterMode {
         let s = 0; for (const i of g.idx) { const o = i * 4; s += (this.tgt[o] - g.c[0]) ** 2 + (this.tgt[o + 1] - g.c[1]) ** 2 + (this.tgt[o + 2] - g.c[2]) ** 2; }
         g.rad = clamp(Math.sqrt(s / Math.max(1, g.idx.length)) * 0.8, 0.06, 0.5);
       }
-      this.groups = [...cl.values()];
+      // 有篩選時：只留還有成員的群，群的檔數改成篩選後的檔數；脫隊股只留畫面上有的
+      this.groups = [...cl.values()].filter((g) => !this.filtered || g.idx.length);
+      if (this.filtered) for (const g of this.groups) g.size = g.idx.length;
       this.byId = cl;
-      this.outs = (c.outliers ?? []).map((x) => ({ ...x, i: this.idx.get(x.id), g: cl.get(x.cluster) }));
+      this.nLiquid = this.filtered ? this.node.filter(Boolean).length : c.n;
+      this.outs = (c.outliers ?? []).map((x) => ({ ...x, i: this.idx.get(x.id), g: cl.get(x.cluster) })).filter((x) => !this.filtered || x.i !== undefined);
       this.outSet = new Map(this.outs.map((x) => [x.id, x]));
     }
     if (!this.pos) this.pos = this.tgt.slice(); // 第一次直接就位，之後資料更新時平滑移動
@@ -180,7 +184,7 @@ export class ClusterMode {
     ctx.font = `600 ${fs}px "PingFang TC", sans-serif`;
     const head = '脫隊股：今天和同群反方向';
     const lines = rows.map((x) => [`${x.id} ${x.name}`, `群 ${signed(x.clusterMean)}`, `它 ${signed(x.pct)}`, x]);
-    const sub = `${h.asOf} · 流動股 ${h.corr.n} 檔 · ${this.groups.length} 群`;
+    const sub = `${h.asOf} · ${this.filtered ? '選定產業的' : ''}流動股 ${this.nLiquid ?? h.corr.n} 檔 · ${this.groups.length} 群`;
     let w = Math.max(ctx.measureText(head).width, ctx.measureText(sub).width * 0.92);
     for (const l of lines) w = Math.max(w, ctx.measureText(`${l[0]}  ${l[1]}  ${l[2]}`).width);
     w += 16;
@@ -191,7 +195,7 @@ export class ClusterMode {
     ctx.fillStyle = `rgb(${HOT})`; ctx.fillText(head, x0 + 8, y); y += lh;
     ctx.font = `${fs - 1}px "PingFang TC", sans-serif`; ctx.fillStyle = '#8fa3bd'; ctx.fillText(sub, x0 + 8, y); y += lh;
     ctx.font = `${fs}px "PingFang TC", sans-serif`;
-    if (!lines.length) { ctx.fillStyle = '#dbe7f7'; ctx.fillText('今天沒有脫隊股', x0 + 8, y); return; }
+    if (!lines.length) { ctx.fillStyle = '#dbe7f7'; ctx.fillText(this.filtered ? '選定產業今天沒有脫隊股' : '今天沒有脫隊股', x0 + 8, y); return; }
     for (const [a, b, c, x] of lines) {
       ctx.fillStyle = '#eaf3ff'; ctx.fillText(a, x0 + 8, y);
       const cw = ctx.measureText(c).width, bw = ctx.measureText(b).width;
