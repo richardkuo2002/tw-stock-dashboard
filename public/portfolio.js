@@ -9,6 +9,7 @@
 import { corpBadge, corpBanner, corpHint, loadCorpActions } from './corp-actions.js';
 import { checkupBlock, bindCheckup } from './checkup.js';
 import { dividendSection, loadDividends } from './dividends.js';
+import { whatifBlock, bindWhatif } from './whatif.js';
 
 const STATIC = document.querySelector('meta[name="tw-deck-mode"]')?.content === 'static';
 const PALETTE = ['#3ee8ff', '#a68bff', '#ffc857', '#5b8cff', '#ff9ad5', '#7fdbca', '#c9b6ff', '#ffb27a'];
@@ -242,7 +243,7 @@ const msgs = new Map();
 let showAllCost = false;
 let flash = null; // 最近一次成功寫入的訊息 { text, until }
 const todayTpe = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-const editing = () => Boolean(root && document.activeElement && root.contains(document.activeElement) && document.activeElement.closest('.pf-cost'));
+const editing = () => Boolean(root && document.activeElement && root.contains(document.activeElement) && document.activeElement.closest('.pf-cost, .wi'));
 
 // 券商來源的每一檔（同一檔分屬不同來源時各一組）
 function brokerRows(d) {
@@ -505,6 +506,7 @@ function render(d) {
       <button class="pf-btn" data-pf="reload" title="${d.sync ? '重新讀取 portfolio.json 和券商同步的資料' : '重新讀取 portfolio.json'}">⟳ 重新讀取</button>
     </div>
     ${checkupBlock(d, ctx?.snap)}
+    ${whatifBlock(d, ctx?.snap)}
     <div class="pf-body">
       <div class="pf-table"><table>
         <thead><tr><th>代號 名稱</th><th>股數</th><th>均價</th><th>收盤</th><th>市值</th><th>損益</th><th>報酬率</th><th>今日漲跌</th><th>訊號</th></tr></thead>
@@ -620,6 +622,7 @@ export async function mount(containerEl, context = {}) {
   root.removeEventListener('input', onInput);
   root.addEventListener('input', onInput);
   bindCheckup(root);
+  bindWhatif(root);
   try {
     const r = await fetchPortfolio();
     if (r.ok && r.body?.holdings) { last = r.body; render(r.body); return true; }
