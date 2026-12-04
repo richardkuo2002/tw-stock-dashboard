@@ -188,3 +188,19 @@ const h = await fetch(isStatic ? 'data/history.json' : '/api/history').then((r) 
 | `topCorr` | 5 | 每檔列幾個最相關的 |
 | `clusters` | 20 | k-means 的 k |
 | `outlierZ`, `outlierClusterMove`, `outlierMinCluster` | 2, 0.5, 5 | 脫隊股條件 |
+
+## 長期歷史資料（`lib/history-long.mjs`，輪動回測用）
+
+給輪動回測（規格：`docs/specs/rrg-backtest.md`）用，和上面最近 70 天的資料分開存放，不影響畫面。
+
+```bash
+node scripts/fetch-history-long.mjs                  # 補最多 250 個交易日（約 22 分鐘），由新到舊
+node scripts/fetch-history-long.mjs --max-days 1500  # 一次補完 2021-11 起的 5 年（約 2 小時）
+node scripts/fetch-history-long.mjs --status         # 只看目前有多少，不連網
+```
+
+- `data/history-long/YYYY-MM-DD.json`（不進 git）：`{ v, date, taiex, taiexTR, fields: ['id','mkt','open','close','chg','val'], missing, rows }`。`taiexTR` 是發行量加權股價報酬指數（含息）。`chg` 規則和上面相同，除權息日是 `null`。
+- `names.json`：代號 → 最近一次看到的名稱；`closed.json`：休市日。
+- `exrights/<twse|tpex>-<年>.json`：除權息參考價 `[[日期, 代號, 除權息前收盤價, 參考價], ...]`，來源是證交所 `exRight/TWT49U`、櫃買 `bulletin/exDailyQ`，每年每個市場 1 次請求。
+- 只抓 2 個端點（證交所 MI_INDEX、櫃買行情，不抓法人），每個網站間隔 5 秒；被擋（非 JSON、HTTP 403/429）3 次就整批停下，結束碼 2。中斷後重跑只補缺的日期。
+- 含息日報酬 `dailyReturn()`：有官方漲跌用官方漲跌；除權息日用「收盤 ÷ 參考價 − 1」；都沒有才用前一天收盤。超過 ±11% 的（減資、恢復交易、新上市）當作無效。
