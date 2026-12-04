@@ -125,6 +125,8 @@ const historyP = updateHistory({ log }).catch((e) => ({ error: e.message }));
 await rm(OUT, { recursive: true, force: true });
 await mkdir(join(OUT, 'data', 'stock'), { recursive: true });
 await cp(join(ROOT, 'public'), OUT, { recursive: true, filter: (src) => !LOCAL_ONLY.has(basename(src)) });
+// 輪動回測結果（node scripts/rrg-backtest.mjs 產生、進 git）跟著 public/ 一起複製；沒有的話回測面板會顯示讀不到
+if (!existsSync(join(OUT, 'data', 'rrg-backtest.json'))) log('⚠ 沒有 public/data/rrg-backtest.json：靜態版的輪動回測面板會讀不到結果');
 
 // 在 dist 的 index.html 注入靜態版標記（不改 public/index.html 原檔）
 const htmlPath = join(OUT, 'index.html');

@@ -1,6 +1,7 @@
 # 輪動回測（RRG Backtest）規格草案
 
-> 狀態：2026-12-04 使用者確認「照預設開始」，第 8 節的選項都採建議值（5 年、一次補完、結果 JSON 進 git、R1～R4、t+1 收盤成交且手續費不打折、每產業前 5 大成交值等權、先用現行產業分類）。階段 1（長期歷史資料，PR #25）已合併；階段 2（回測引擎）見 5.2。
+> 狀態：2026-12-04 使用者確認「照預設開始」，第 8 節的選項都採建議值（5 年、一次補完、結果 JSON 進 git、R1～R4、t+1 收盤成交且手續費不打折、每產業前 5 大成交值等權、先用現行產業分類）。階段 1（長期歷史資料，PR #25）、階段 2（回測引擎與 5 年結果，PR #26）已合併；階段 3（畫面）見 5.3，實作在 `public/viz/rrg-backtest.js`。
+> 5 年結果：扣成本後 R1～R3 的 18 組參數全部虧損，主因是訊號平均只撐 2～14 個交易日、交易成本吃掉報酬；畫面直接寫出這個結論。
 > 這個功能只描述歷史統計結果，不提供買賣建議；畫面上也要寫清楚。
 
 ## 1. 目的
@@ -177,11 +178,12 @@ FinMind 產業分類、下市清單 ─┼─► scripts/rrg-backtest.mjs ──
   industries: [產業名稱],
   variants: [{ rule, confirm, minDist,
                summary: { trades, open, avgDays, winRate, excessWinRate, meanRet, medianRet, meanExcess,
-                          idxMeanRet, idxMeanExcess, exposure, totalRet, cagr, vol, maxDD, maxDDDays, idx: {...產業指數版淨值統計} },
+                          idxMeanRet, idxMeanExcess, exposure, totalRet, cagr, vol, maxDD, maxDDDays, idx: {...產業指數版淨值統計},
+                          gross: { meanRet, totalRet, cagr, maxDD } },   // gross：同一組訊號、不算交易成本
                inSample, outSample, byYear: [...], byIndustry: [...],
-               equity: [...], equityIdx: [...],
+               equity: [...], equityIdx: [...], equityGross: [...不算成本],
                trades?: [{ ind, sig, in, out, days, ret, idxRet, bench, excess, idxExcess, stocks, open? }] }],  // 只有預設參數（確認 1 天、距離 0）附明細
-  events: [{ confirm, minDist, rows: [{ event, h, n, mean, median, p25, p75, winRate }] }],
+  events: [{ confirm, minDist, rows: [{ event, h, n, mean, median, p25, p75, winRate, ewMean, ewWinRate }] }],  // ew*：相對所有產業等權
   bias: { unclassifiedShare: { 年: 沒有產業分類的成交值比例 } },
   // 不附股名：交易明細只有股票代號，畫面從儀表板現有的股名資料對照（檔案進 git，避免公司名稱觸發隱私檢查）
 }

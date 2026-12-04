@@ -224,9 +224,16 @@ export class Galaxy {
     this.indBtn.type = 'button'; this.indBtn.className = 'g-ind-btn';
     this.indBtn.setAttribute('aria-haspopup', 'true');
     this.indBtn.addEventListener('click', () => this.toggleIndPanel());
+    // 輪動模式才有的「回測」：打開側邊面板（public/viz/rrg-backtest.js，第一次按才載入）
+    this.btBtn = document.createElement('button');
+    this.btBtn.type = 'button'; this.btBtn.className = 'g-bt-btn'; this.btBtn.textContent = '回測';
+    this.btBtn.title = '輪動回測：照輪動圖的訊號買賣產業，過去 5 年的歷史結果（不是投資建議）';
+    this.btBtn.setAttribute('aria-haspopup', 'dialog');
+    this.btBtn.addEventListener('click', () => this.toggleBacktest());
     h3.append(bar);
     // 產業按鈕放在按鈕列外面（緊接在後），工具列擠的時候模式按鈕列可以左右滑，這顆不會被擠掉
     h3.after(this.indBtn);
+    this.indBtn.after(this.btBtn);
     this.bindIndPanel();
     this.mineEl = document.createElement('div');
     this.mineEl.className = 'g-mine';
@@ -241,15 +248,32 @@ export class Galaxy {
     });
     // Esc：下鑽中先回到全景（攔在 app.js 的 Esc＝離開全螢幕之前；產業選單開著時讓選單先關）
     window.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || this.paused || !this.focus || (this.indEl && !this.indEl.hidden)) return;
+      if (e.key !== 'Escape' || this.paused || !this.focus || (this.indEl && !this.indEl.hidden) || this.bt?.open) return;
       e.stopPropagation(); this.exitFocus();
     }, true);
     this.bindCrumb();
     this.syncUI();
   }
 
+  async toggleBacktest() {
+    if (!this.bt) {
+      const { BacktestPanel } = await import('./viz/rrg-backtest.js');
+      this.bt ??= new BacktestPanel(this.cv.parentElement, {
+        nameOf: (id) => this.pts.find((p) => p.id === id)?.name ?? '',
+        onClose: () => this.syncUI(),
+      });
+    }
+    if (!this.bt.open && this.auto) this.setAuto(false); // 看回測時不要被輪播換走
+    this.bt.toggle();
+    this.syncUI();
+  }
+
   syncUI() {
     if (!this.btns) return;
+    const rrg = this.mode.id === 'rrg';
+    if (!rrg && this.bt?.open) this.bt.close();
+    this.btBtn.hidden = !rrg;
+    this.btBtn.classList.toggle('on', !!this.bt?.open);
     this.btns.forEach((b, i) => b.classList.toggle('on', i === this.mi));
     this.autoBtn.classList.toggle('on', this.auto);
     this.autoBtn.textContent = this.auto ? '輪播 ON' : '輪播 OFF';
