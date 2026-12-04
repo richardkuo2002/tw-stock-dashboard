@@ -175,4 +175,9 @@ test('整體輸出：6 組參數 × R1～R3、事件研究、免責說明、偏�
   assert.ok(r.bias.unclassifiedShare['2021'] > 0, '「其他」那檔的成交值算進未分類');
   assert.equal(r.params.roundTripCost, 0.0059);
   assert.equal(r.names, undefined, '不附股名（檔案進 git）');
+  for (const v of r.variants) {
+    assert.equal(v.equityGross.length, r.dates.length);
+    assert.ok(v.summary.gross.totalRet >= v.summary.totalRet, '不算成本的淨值不會比較差');
+  }
+  assert.ok(Number.isFinite(r.events[0].rows[0].ewMean), 'R4 有相對產業等權的超額');
 });
