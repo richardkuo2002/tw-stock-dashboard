@@ -1,6 +1,6 @@
 # 輪動回測（RRG Backtest）規格草案
 
-> 狀態：2026-12-04 使用者確認「照預設開始」，第 8 節的選項都採建議值。階段 1（長期歷史資料）已實作。
+> 狀態：2026-12-04 使用者確認「照預設開始」，第 8 節的選項都採建議值（5 年、一次補完、結果 JSON 進 git、R1～R4、t+1 收盤成交且手續費不打折、每產業前 5 大成交值等權、先用現行產業分類）。階段 1（長期歷史資料，PR #25）已合併；階段 2（回測引擎）見 5.2。
 > 這個功能只描述歷史統計結果，不提供買賣建議；畫面上也要寫清楚。
 
 ## 1. 目的
@@ -159,7 +159,37 @@ FinMind 產業分類、下市清單 ─┼─► scripts/rrg-backtest.mjs ──
 - 回測結果每個月手動重跑一次就夠（規則驗證不需要每天更新）。
 - **建議把結果 JSON 放進 git**（`public/data/rrg-backtest.json`）：都是公開市場的統計，不含個人資料；這樣 GitHub Pages 不用在 CI 裡下載 5 年資料（CI 快取 75 MB、首次補抓 2 小時都不實際），也不用改 `server.mjs`。
 
-### 5.2 畫面
+### 5.2 回測引擎與輸出格式（階段 2）
+
+- `lib/rrg-backtest.mjs`：`buildPanel`（個股含息報酬、產業指數、RRG）→ `confirmQuadrants`（確認天數、最短距離）→ `ruleTargets`（R1～R3）→ `simulate`（籃子、成本、淨值）→ `tradeStats`／`equityStats`；`eventStudy` 是 R4；`runBacktest` 全部跑一遍。
+- `node scripts/rrg-backtest.mjs [--data-dir 資料夾] [--industries 檔案] [--out 檔案] [--fee-discount 0.6] [--slippage 0.001]`，預設輸出 `public/data/rrg-backtest.json`。
+- 產業名稱先合併別名（`電子通路類`→`電子通路業`、`金融業`→`金融保險`、`農業科技`→`農業科技業`），`其他`、`電子工業`、`存託憑證` 不算產業。
+
+```text
+{
+  v, generatedAt,
+  range: { from, to, days, warmupFrom, split },
+  params: { ...BT_PARAMS, rrg: {...}, roundTripCost },
+  rules: { R1: '說明', ... }, notes: [免責與假設說明],
+  dates: [每 5 個交易日一個日期],
+  benchmark:   { name, equity: [...對齊 dates], stats },
+  equalWeight: { name, equity, stats },
+  industries: [產業名稱],
+  variants: [{ rule, confirm, minDist,
+               summary: { trades, open, avgDays, winRate, excessWinRate, meanRet, medianRet, meanExcess,
+                          idxMeanRet, idxMeanExcess, exposure, totalRet, cagr, vol, maxDD, maxDDDays, idx: {...產業指數版淨值統計} },
+               inSample, outSample, byYear: [...], byIndustry: [...],
+               equity: [...], equityIdx: [...],
+               trades?: [{ ind, sig, in, out, days, ret, idxRet, bench, excess, idxExcess, stocks, open? }] }],  // 只有預設參數（確認 1 天、距離 0）附明細
+  events: [{ confirm, minDist, rows: [{ event, h, n, mean, median, p25, p75, winRate }] }],
+  bias: { unclassifiedShare: { 年: 沒有產業分類的成交值比例 } },
+  // 不附股名：交易明細只有股票代號，畫面從儀表板現有的股名資料對照（檔案進 git，避免公司名稱觸發隱私檢查）
+}
+```
+
+報酬、比例都是小數（0.05＝5%）。`ret`／`meanRet` 是籃子扣成本後的報酬，`idx*` 是產業指數（不扣成本）。
+
+### 5.3 畫面
 
 在「輪動」模式右上角加一個「回測」按鈕，打開側邊面板（不改星系畫面本身）：
 
@@ -198,7 +228,7 @@ R4 事件研究改成：橫軸持有天數（5／10／20／60），每種事件�
 
 - **價格資料沒有存活者偏差**：每天的檔案收錄當天所有有成交的股票，後來下市的也在裡面。
 - **問題在產業分類**：`TaiwanStockInfo` 只有目前的分類，已下市股票拿不到產業，會被歸「其他」而被排除。
-  - 第一版：用 `TaiwanStockDelisting` 找出已下市股票，能從舊分類資料補的就補；補不到的統計它們佔各年成交值的比例，寫在結果裡（預期很小，因為成交值加權、下市股多半是小型股）。
+  - 第一版（已實作）：不另外查下市清單，直接統計每年「沒有產業分類」的股票佔全市場成交值的比例（`bias.unclassifiedShare`），寫在結果裡，讓偏誤的規模看得見。
   - 第二版（階段 4，可選）：用證交所 MI_INDEX 的產業別查詢（`type=` 產業代碼）每季抓一次「當時的」上市產業成員，約 30 個代碼 × 20 季 = 600 次請求。
 - 持有中的股票下市：以最後收盤價出場（見 3.2）。
 
