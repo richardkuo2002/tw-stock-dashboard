@@ -8,6 +8,7 @@
 
 import { corpBadge, corpBanner, corpHint, loadCorpActions } from './corp-actions.js';
 import { checkupBlock, bindCheckup } from './checkup.js';
+import { dividendSection, loadDividends } from './dividends.js';
 
 const STATIC = document.querySelector('meta[name="tw-deck-mode"]')?.content === 'static';
 const PALETTE = ['#3ee8ff', '#a68bff', '#ffc857', '#5b8cff', '#ff9ad5', '#7fdbca', '#c9b6ff', '#ffb27a'];
@@ -494,7 +495,7 @@ function render(d) {
   const feeNote = `損益為「現在全部賣出後的淨損益」：已扣買進與賣出手續費 ${rate(d.fees.fee)}、證交稅 ${rate(d.fees.tax)}（ETF ${rate(d.fees.etfTax)}），未計券商折扣與最低手續費`;
 
   root.innerHTML = `<div class="pf">
-    ${renderSync(d)}${corpBanner(d)}
+    ${renderSync(d)}${corpBanner(d)}${dividendSection(d)}
     <div class="pf-sum">
       <div class="pf-stat"><label>總市值</label><b>${money(t.marketValue)}</b><i>${t.count} 檔 · ${t.lots} 筆</i></div>
       <div class="pf-stat"><label>總成本（含手續費）</label><b>${money(t.costBasis)}</b><i>${t.unknownCost?.length ? `另 ${t.unknownCost.length} 檔成本待確認` : `買進金額 ${money(t.buyAmount)}`}</i></div>
@@ -531,6 +532,7 @@ function render(d) {
   </div>`;
   scheduleSync(d);
   loadCorpActions(d, () => { if (last && !editing()) render(last); });
+  loadDividends(d, () => { if (last && !editing()) render(last); });
 }
 
 // 有券商來源時：每 60 秒重新讀一次；有來源在同步中時每 5 秒讀一次；按鈕冷卻每秒倒數
