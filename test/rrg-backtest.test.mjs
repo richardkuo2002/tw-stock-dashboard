@@ -162,7 +162,7 @@ test('淨值統計：總報酬、最大回撤', () => {
 });
 
 test('整體輸出：6 組參數 × R1～R3、事件研究、免責說明、偏誤資訊', () => {
-  const r = runBacktest(makeDays(260), { ind: IND, names: { 1101: '甲一' }, generatedAt: 'x', P: { ...BT_PARAMS, start: '2021-10-01', split: '2022-06-01' } });
+  const r = runBacktest(makeDays(260), { ind: IND, generatedAt: 'x', P: { ...BT_PARAMS, start: '2021-10-01', split: '2022-06-01' } });
   assert.equal(r.variants.length, 18);
   assert.equal(r.events.length, 6);
   assert.equal(r.events[0].rows.length, EVENTS.length * BT_PARAMS.horizons.length);
@@ -174,4 +174,5 @@ test('整體輸出：6 組參數 × R1～R3、事件研究、免責說明、偏�
   assert.ok(r.range.from >= '2021-10-01' && r.range.days > 100);
   assert.ok(r.bias.unclassifiedShare['2021'] > 0, '「其他」那檔的成交值算進未分類');
   assert.equal(r.params.roundTripCost, 0.0059);
+  assert.equal(r.names, undefined, '不附股名（檔案進 git）');
 });

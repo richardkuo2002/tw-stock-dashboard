@@ -47,10 +47,10 @@ if (days.length < 60) {
   console.error(`長期歷史資料只有 ${days.length} 天（${dataDir}），至少要 60 天。先執行 node scripts/fetch-history-long.mjs`);
   process.exit(1);
 }
-const [exRef, ind, names] = await Promise.all([loadExRights(dataDir), loadIndustries(), readJson(join(dataDir, 'names.json')).catch(() => ({}))]);
+const [exRef, ind] = await Promise.all([loadExRights(dataDir), loadIndustries()]);
 console.log(`讀入 ${days.length} 天（${days[0].date} ～ ${days.at(-1).date}）、除權息 ${exRef.size} 筆、產業分類 ${Object.keys(ind).length} 檔`);
 
-const result = runBacktest(days, { exRef, ind, names, P });
+const result = runBacktest(days, { exRef, ind, P });
 await mkdir(dirname(out), { recursive: true });
 const json = JSON.stringify(result);
 await writeFile(out, json);

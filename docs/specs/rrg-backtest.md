@@ -183,7 +183,7 @@ FinMind 產業分類、下市清單 ─┼─► scripts/rrg-backtest.mjs ──
                trades?: [{ ind, sig, in, out, days, ret, idxRet, bench, excess, idxExcess, stocks, open? }] }],  // 只有預設參數（確認 1 天、距離 0）附明細
   events: [{ confirm, minDist, rows: [{ event, h, n, mean, median, p25, p75, winRate }] }],
   bias: { unclassifiedShare: { 年: 沒有產業分類的成交值比例 } },
-  names: { id: 名稱 }   // 交易明細裡出現的股票
+  // 不附股名：交易明細只有股票代號，畫面從儀表板現有的股名資料對照（檔案進 git，避免公司名稱觸發隱私檢查）
 }
 ```
 
